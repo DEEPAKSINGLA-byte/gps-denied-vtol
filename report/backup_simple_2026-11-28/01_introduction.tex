@@ -1,0 +1,157 @@
+%% ---------------------------------------------------------------------
+\section{Introduction and hardware in context}
+\label{sec:intro}
+
+\subsection{The problem: flying without GPS}
+
+Most small drones find their position by combining GPS (or another satellite system,
+together called GNSS) with a small, cheap motion sensor called an IMU
+\cite{groves2013principles}. An IMU measures how fast the drone speeds up and how fast
+it turns. The problem is that GPS is not always there. It does not work in mines,
+tunnels or most buildings, it gets weak between tall buildings and under trees, and
+someone can block it or send fake signals on purpose \cite{humphreys2008spoofing}.
+Without GPS the drone has to work out its position from the IMU alone. This is called
+dead reckoning, and it does not stay correct for long \cite{titterton2004strapdown}.
+If the accelerometer has a small constant error $\mathbf{b}_a$ (called a bias), the
+drone adds it up twice, once to get speed and once more to get position. The position
+error then becomes
+\begin{equation}
+  \delta\mathbf{p}(t) \;\approx\; \tfrac{1}{2}\,\mathbf{b}_a\,t^{2},
+  \label{eq:bias-drift}
+\end{equation}
+just like the distance formula $s=\tfrac12 at^2$ from school physics. A small tilt
+error $\delta\theta$ makes it worse by another $\tfrac12 g\,\delta\theta\,t^2$,
+because part of gravity then looks like sideways acceleration
+\cite{titterton2004strapdown}. These numbers grow fast. A bias of only
+\SI{1}{\milli\gacc} (\SI{9.8e-3}{\metre\per\second\squared}) gives about
+\SI{0.5}{\metre} of error after \SI{10}{\second} and \SI{18}{\metre} after one minute.
+The logs from our own autopilot show the same curve (\cref{sec:val-dr}). So the drone
+needs some outside reference to check itself against, such as a camera, a distance
+sensor, radio beacons or a map. In a new place it also has to see obstacles and fly
+around them.
+
+\subsection{The problem in maths}
+
+We use the same description as the project's problem statement. The state of the
+drone at time $t$ is
+\begin{equation}
+  \mathbf{x}_t = \left[\,\mathbf{p}_t,\;\mathbf{v}_t,\;\mathbf{q}_t,\;\mathbf{b}_a,\;\mathbf{b}_g\,\right],
+\end{equation}
+which means its position, its velocity, which way it is facing (stored as a
+quaternion), and the biases of the accelerometer and the gyroscope. We know the
+control and IMU inputs $\mathbf{u}_t$, and we have measurements $\mathbf{z}_{t,k}$
+from the outside world (camera, laser scanner, optical flow, height sensor). We want
+the path that is most likely given all of this:
+\begin{equation}
+  \mathbf{x}^{*}_{0:T} = \arg\max_{\mathbf{x}_{0:T}}\;
+  p(\mathbf{x}_0)\prod_{t=1}^{T} p(\mathbf{x}_t\mid\mathbf{x}_{t-1},\mathbf{u}_t)
+  \prod_{k} p(\mathbf{z}_{t,k}\mid\mathbf{x}_t).
+  \label{eq:map}
+\end{equation}
+In simple words: pick the path that best agrees with both how the drone was told to
+move and what its sensors saw. A Kalman filter (EKF) solves this step by step as new
+data comes in, while a method called factor-graph optimisation solves it all at once
+\cite{dellaert2017factor}. We did not write our own filter for this prototype. When
+the autopilot's own filter (EKF3) gives a position, we use it. When it does not, a
+small program on the laptop estimates the position instead (\cref{sec:design-odom}).
+
+\subsection{Our goals}
+
+At the start of the project we wrote down the goals in \cref{tab:kpi}. They are goals
+for the \emph{final drone that does everything on board}, not for the prototype in
+this report. We never expected the prototype to reach them. \Cref{sec:discussion}
+goes through each goal and says honestly how close we got.
+
+\begin{table}[H]
+\centering\small
+\caption{Project KPIs.}
+\label{tab:kpi}
+\begin{tabularx}{\textwidth}{l l L}
+\toprule
+\textbf{Metric} & \textbf{Target} & \textbf{Typical fallback without GNSS} \\
+\midrule
+Trajectory error & $<0.5\%$ of distance flown & $>10\%$ \\
+Hover drift & $\le\pm\SI{5}{\centi\metre}$ over \SI{10}{\minute} & $\ge\SI{2}{\metre}$ per minute \\
+Update rate & state $\ge\SI{100}{\hertz}$, vision $\ge\SI{30}{\hertz}$ & dropped frames break the filter \\
+Compute power & $\le\SI{15}{\watt}$, onboard & needs off-board computing \\
+Illumination & \SIrange{0}{10000}{lux} and above & fails below \SI{50}{lux} \\
+Endurance & $\ge\SI{30}{\minute}$ (objective 8) & -- \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{What others have done}
+
+\paragraph{Ways to sense the outside world} Cameras are the first choice for most
+people. Systems that use a camera together with an IMU, such as VINS-Mono
+\cite{qin2018vins} and ORB-SLAM3 \cite{campos2021orbslam3}, keep the error below one
+percent with small, cheap sensors. But a camera only works if it can see, so darkness,
+smoke or a plain white wall will stop it. An optical-flow sensor pointing down,
+together with a height sensor \cite{honegger2013px4flow}, measures the drone's speed
+with very little computing, but it does not make a map. A LiDAR (laser scanner),
+either 2D or 3D, measures the shape of the room in any light and can be used to build
+a map \cite{macenski2021slamtoolbox}. Its downside is that it is heavier and uses more
+power. Other options are UWB radio beacons, printed markers, navigation using the
+Earth's magnetic field (MAGNAV) and navigation using the shape of the ground (TERCOM).
+All of these need either something set up in the area beforehand or a map made in
+advance. Balamurugan et al.\ \cite{balamurugan2016survey} give a longer review.
+
+\paragraph{Free robot software} We did not have to write the path planning ourselves.
+ROS~2 \cite{macenski2022ros2} and its navigation package Nav2
+\cite{macenski2020marathon} already have maps of obstacles (costmaps), path planners,
+speed controllers such as the dynamic window approach \cite{fox1997dwa}, and mission
+logic written as behaviour trees \cite{colledanchise2018bt}. For the drone itself,
+PX4 \cite{meier2015px4} and ArduPilot \cite{ardupilot} are the two main free
+autopilots, and both use the MAVLink message format \cite{koubaa2019mavlink}.
+
+\paragraph{What was missing} We looked for a GPS-free system that we could actually
+copy on a hobby drone, and we did not find much. The ready-made modules that do this
+on board were closed, costly or no longer sold. The research systems mostly needed a
+special drone frame and an expensive computer. What we wanted was a step-by-step
+route: something a student lab could build from parts it already had, where we could
+look at every signal along the way, and where the processing could be moved onto the
+drone one piece at a time.
+
+\subsection{What we did}
+
+This report describes what we built towards that goal:
+\begin{enumerate}[leftmargin=*,itemsep=1pt]
+  \item a comparison of 15 ways to navigate without GPS, scored for three kinds of
+    mission (\cref{sec:design-trade});
+  \item a setup where a small computer on the drone gives a normal ArduPilot drone a
+    2D laser scanner, optical-flow position estimates, Nav2 path planning and object
+    detection, with nothing added to the frame except USB cables (\cref{sec:arch});
+  \item a fast Wi-Fi link, where each message fits in one packet, important traffic
+    is marked as urgent, the clocks are kept in step, and every data stream reports
+    its own health (\cref{sec:design-link});
+  \item several layers of command safety: the drone must be armed and in the right
+    mode, speed is limited, old commands make it stop, too much shaking blocks
+    commands, and the pilot can always take over (\cref{sec:design-safety});
+  \item an object detector that combines YOLO and SAM, with clear and tested checks
+    on the quality of each outline (\cref{sec:design-perception});
+  \item a simulation in PX4 and Gazebo that anyone can repeat, with an office world
+    made by a script and automatic exploration (\cref{sec:op-sim});
+  \item a set of tests where we keep real measurements apart from development notes,
+    and say clearly what we have not checked yet
+    (\cref{sec:validation,sec:discussion}).
+\end{enumerate}
+
+\subsection{The prototype and the planned design}
+\label{sec:proto-vs-target}
+
+This report talks about two different drones, and they are easy to mix up:
+\begin{description}[leftmargin=1em,itemsep=2pt]
+  \item[Current prototype (built).] An F450 quadcopter with a Pixhawk~6C running
+    ArduPilot, a YDLIDAR G2 laser scanner, a USB camera, and an optical-flow sensor
+    and height sensor plugged into the autopilot. A Raspberry Pi sends all the sensor
+    data to a laptop with a graphics card, and the laptop does the position estimate,
+    the path planning and the object detection. Whenever
+    \cref{sec:arch,sec:design,sec:build,sec:operation} talk about hardware, they mean
+    this drone.
+  \item[Planned design (not built yet).] An SC132GS stereo camera, a Raspberry~Pi~5
+    (8\,GB), a Holybro Kakute H7 running PX4 and an ELRS radio link, with
+    \emph{all} processing done on the drone (\cref{tab:bom-target}). Phases 1--6 of
+    the timeline cover it (\cref{tab:timeline}).
+\end{description}
+Sending the data to a laptop just made development easier. The final design will not
+do this. \Cref{sec:arch} explains why we did it for now.

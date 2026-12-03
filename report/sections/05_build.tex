@@ -3,45 +3,47 @@
 \label{sec:build}
 
 \noindent\fcolorbox{red!60!black}{red!5}{\parbox{\dimexpr\textwidth-2\fboxsep-2\fboxrule}{\small
-\textbf{Safety.} Remove all propellers during assembly and bench testing. Never power
-the motors with the companion computer connected for the first time. Check the RC
-override and failsafes before every autonomous flight. Lithium-polymer batteries
-must be charged and stored per the manufacturer's instructions.}}
+\textbf{Safety.} Remove all propellers for assembly and bench testing. Keep the
+motors disabled when the Raspberry Pi is connected for the first time. Before every
+autonomous test, verify that the RC override and the failsafes work. Charge and store
+LiPo batteries according to the manufacturer's instructions.}}
 
 \subsection{Mechanical integration}
 \label{sec:build-mech}
 
 \begin{enumerate}[leftmargin=*,itemsep=2pt]
-  \item Mount the flight controller on vibration isolation at the airframe's centre
-    of gravity, arrow forward, as for any ArduPilot build. Confirm normal manual
-    flight \emph{before} adding the companion.
-  \item Mount the Raspberry Pi where its USB ports are reachable and it receives
-    airflow. A Pi under sustained load needs a heatsink.
-  \item Mount the YDLIDAR G2 with an unobstructed horizontal field of view. Propeller
-    arms and landing gear in the scan plane appear as permanent obstacles. Returns
-    closer than \SI{0.10}{\metre} (costmap) and \SI{0.12}{\metre} (streamer) are
-    rejected, but larger airframe parts must be kept out of the plane or masked.
-    Record the mount offset (\cref{sec:build-calib}).
-  \item Mount the downward optical-flow/range module with a clear view of the floor,
-    away from propeller downwash and legs, oriented per ArduPilot's
-    \code{FLOW_ORIENT_YAW} convention.
-  \item Mount the camera facing forward and record its offset.
-  \item Route the USB cables with strain relief. A connector that is pulled loose in
-    flight removes that sensor; the supervisor restarts the stream when the device
-    returns.
+  \item Mount the flight controller on vibration-damping pads at the centre of the
+    frame, with its arrow facing forward as in any ArduPilot build, and confirm that
+    the vehicle flies normally under manual control \emph{before} the Raspberry Pi is
+    added. The same was the first step on our vehicle as well.
+  \item Place the Raspberry Pi where its USB ports are accessible and it receives
+    sufficient airflow; a heatsink is required for sustained operation.
+  \item Give the YDLIDAR G2 an unobstructed and level view all around, since any arm or
+    leg in the scan plane appears as a permanent obstacle. It is to be noted that the
+    costmap ignores the returns closer than \SI{0.10}{\metre} and the Pi rejects those
+    closer than \SI{0.12}{\metre}, so any part of the frame protruding beyond these
+    distances has to be kept out of the scan plane or masked in software. Record the
+    mounting position (\cref{sec:build-calib}).
+  \item Point the optical-flow module straight down with a clear view of the ground,
+    away from the propeller downwash and the landing legs, and orient it as expected
+    by the \code{FLOW_ORIENT_YAW} parameter of ArduPilot.
+  \item Mount the camera facing forward and record its position.
+  \item Secure the USB cables against pull-out. If a connector comes loose in flight,
+    the corresponding sensor remains offline until it is reconnected, after which the
+    Pi restarts its streamer.
 \end{enumerate}
 
-\subsection{Electrical integration}
+\subsection{Wiring}
 
-Follow \cref{fig:wiring}. Connect the autopilot to the Pi by USB (simplest and
-recommended). Connect the LiDAR adapter and camera to the Pi's other USB ports. Supply
-the Pi from a dedicated \SI{5}{\volt} regulator rated at least \SI{3}{\ampere}. The
-flow/range module and RC receiver connect to the autopilot as documented by
-ArduPilot.
+The vehicle is wired according to \cref{fig:wiring}. USB is recommended between the
+autopilot and the Pi as the simplest option, and the LiDAR adapter and the camera use
+the remaining USB ports. The Pi has to be supplied from a dedicated \SI{5}{\volt}
+regulator rated for at least \SI{3}{\ampere}, whereas the flow module and the RC
+receiver are connected to the autopilot following the ArduPilot documentation.
 
-\subsection{Companion computer provisioning}
+\subsection{Setting up the Raspberry Pi}
 
-On the Pi, which needs only the \code{raspberry_pi/} directory:
+Only the \code{raspberry_pi/} directory has to be copied to the Pi, as given below:
 \begin{lstlisting}[language=bash]
 # from the laptop: copy code (repeat after every change)
 rsync -av --exclude '*.pt' --exclude '__pycache__' \
@@ -56,12 +58,13 @@ sudo ./setup_pi.sh            # udev rules, dialout, chrony, iw, sudoers entries
 ls -la /dev/pixhawk /dev/camera /dev/ttyUSB0
 python3 test_connection.py    # must end with [PASSED]
 \end{lstlisting}
-Other autopilot or camera models are supported by adding their USB vendor/product IDs
-to \code{99-pixhawk.rules} or \code{98-camera.rules}.
+A different autopilot or camera can be supported by adding its USB vendor and product
+IDs to \code{99-pixhawk.rules} or \code{98-camera.rules} respectively.
 
-\subsection{Ground computer provisioning}
+\subsection{Setting up the laptop}
 
-Requirements: Ubuntu 22.04, ROS~2 Humble and an NVIDIA GPU.
+The ground station requires Ubuntu 22.04, ROS~2 Humble and an NVIDIA GPU, and it is set
+up as follows:
 \begin{lstlisting}[language=bash]
 sudo apt install -y python3-colcon-common-extensions python3-rosdep
 sudo rosdep init; rosdep update
@@ -77,17 +80,18 @@ printf '[connection]\nwifi.powersave = 2\n' | \
 sudo systemctl restart NetworkManager
 sudo ~/gps-denied-vtol/scripts/setup_laptop_timeserver.sh
 \end{lstlisting}
-Model weights (\code{yolov8n-seg.pt}, \code{sam2.1_t.pt}) are resolved from the
-workspace root, so they are not re-downloaded at every launch. A laptop connected to
-the drone's hotspot is usually offline, and the segmentation node would otherwise
-fail. Connect Pi and laptop directly (e.g.\ a \SI{5}{\giga\hertz} laptop hotspot).
-Relaying through a phone hotspot sends each packet over the air twice.
+The model weights (\code{yolov8n-seg.pt}, \code{sam2.1_t.pt}) are loaded from the
+repository root and are not downloaded at the start-up. This is intentional, since a
+laptop connected to the vehicle network usually has no internet access, and a node that
+tries to fetch its weights at that point simply fails. Further, the Pi and the laptop
+should be connected directly, e.g., through a \SI{5}{\giga\hertz} hotspot on the
+laptop, as with a phone hotspot every packet crosses the air twice.
 
-\subsection{Autopilot configuration}
+\subsection{Autopilot settings}
 
 \begin{table}[H]
 \centering\small
-\caption{ArduPilot parameters for indoor GPS-denied operation (\code{docs/SETUP.md}).}
+\caption{ArduPilot parameters for indoor GPS-denied operation.}
 \label{tab:apparams}
 \begin{tabularx}{\textwidth}{l l L}
 \toprule
@@ -106,18 +110,21 @@ RC-loss, battery failsafes & per vehicle & Must land/hold without GNSS \\
 \subsection{Sensor extrinsic calibration}
 \label{sec:build-calib}
 
-The mount transforms in \code{navigation_real.launch.py} are placeholders:
-LiDAR $(0,0,-0.15)$\,m and camera $(0.10,0,0.05)$\,m, both with zero rotation.
+The sensor transforms in \code{navigation_real.launch.py}, namely $(0,0,-0.15)$\,m for
+the LiDAR and $(0.10,0,0.05)$\,m for the camera, both without rotation, are our own
+estimates, which have to be measured on each build using the following steps.
 \begin{enumerate}[leftmargin=*,itemsep=1pt]
-  \item Measure the translation from the flight controller's centre to the LiDAR's
-    optical centre and to the camera, in FLU axes.
-  \item Measure the LiDAR's yaw relative to the airframe's forward axis. The receiver
-    also exposes \code{angle_offset_deg} and \code{clockwise_input}.
-  \item Edit the static transform arguments, rebuild (\code{colcon build}), relaunch.
-  \item Validate. With the vehicle carried slowly by hand past walls, the scan must
-    stay registered to the costmap. \topic{/metrics/costmap/local/scan_agreement}
-    should remain close to 1, and a value well below 1 indicates a wrong mount yaw or
-    timing.
+  \item Measure the offset from the centre of the flight controller to the centre of
+    the LiDAR and to the camera in forward--left--up axes.
+  \item Measure the yaw of the LiDAR with respect to the forward axis of the vehicle.
+    The receiver node additionally provide the parameters \code{angle_offset_deg} and
+    \code{clockwise_input} for the same.
+  \item Enter the values in the launch file, run \code{colcon build} and relaunch.
+  \item Verify the result by carrying the vehicle slowly past a few walls. The scan
+    should remain aligned with the costmap and
+    \topic{/metrics/costmap/local/scan_agreement} should stay close to 1, whereas a
+    markedly lower value indicates a wrong LiDAR yaw or a timing fault.
 \end{enumerate}
-Optical-flow sign errors are corrected on the autopilot (\code{FLOW_ORIENT_YAW}), or
-for a pure $x$ flip with the bridge parameter \code{optical_flow_scale}$=-1$.
+An inverted optical-flow direction should be corrected on the autopilot
+(\code{FLOW_ORIENT_YAW}); however, if only the $x$ axis is reversed, the bridge
+parameter \code{optical_flow_scale}$=-1$ may be used instead.

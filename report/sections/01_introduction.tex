@@ -2,61 +2,70 @@
 \section{Introduction and hardware in context}
 \label{sec:intro}
 
-\subsection{The GPS-denied navigation problem}
+\subsection{Navigation without GNSS}
 
-Small multirotor UAVs estimate their state by fusing a low-cost micro-electro-mechanical
-(MEMS) inertial measurement unit (IMU) with GNSS position and velocity
-\cite{groves2013principles}. GNSS is routinely unavailable or untrustworthy: signals
-are blocked in mines, tunnels and buildings, degraded in urban canyons and beneath
-foliage, and can be deliberately jammed or spoofed \cite{humphreys2008spoofing}.
-When the absolute fix disappears, the vehicle must dead-reckon on the IMU, and the
-error of a strapdown solution grows rapidly \cite{titterton2004strapdown}. For an
-uncompensated accelerometer bias $\mathbf{b}_a$, double integration gives a position
-error
+In open sky, the position of a small multirotor UAV is estimated by fusing the GNSS
+fixes with the readings of a low-cost inertial measurement unit (IMU)
+\cite{groves2013principles}. However, GNSS is not available in mines, tunnels and most
+buildings, it is degraded in urban canyons and under foliage, and it can be jammed or
+spoofed deliberately \cite{humphreys2008spoofing}, which makes the GNSS-free navigation
+of such vehicles a problem of research interest in many applications. In such a
+scenario, only the dead reckoning from the IMU remains, whose accuracy is lost within a
+short time \cite{titterton2004strapdown}. To be specific, a constant accelerometer bias
+$\mathbf{b}_a$ is integrated twice, first into the velocity and then into the position,
+and hence the position error grows as
 \begin{equation}
-  \delta\mathbf{p}(t) \;\approx\; \tfrac{1}{2}\,\mathbf{b}_a\,t^{2},
+  \delta\mathbf{p}(t) \;\approx\; \tfrac{1}{2}\,\mathbf{b}_a\,t^{2}.
   \label{eq:bias-drift}
 \end{equation}
-while a small attitude error $\delta\theta$ projects gravity into the horizontal
-channel, adding $\tfrac12 g\,\delta\theta\,t^2$ \cite{titterton2004strapdown}. A residual bias of
-only \SI{1}{\milli\gacc} (\SI{9.8e-3}{\metre\per\second\squared}) produces roughly
-\SI{0.5}{\metre} of error after \SI{10}{\second} and \SI{18}{\metre} after one minute. \Cref{sec:val-dr} confirms this growth on data
-from the prototype's own autopilot. A GPS-denied navigation system must therefore
-provide an \emph{exteroceptive} reference (vision, range, radio or field-map matching)
-that bounds this drift, together with a means of detecting and avoiding obstacles in
-unknown surroundings.
+Besides, a small tilt error $\delta\theta$ adds $\tfrac12 g\,\delta\theta\,t^2$ on top
+of it, as a part of the gravity is then sensed as a horizontal acceleration
+\cite{titterton2004strapdown}. For instance, a bias of only \SI{1}{\milli\gacc}
+(\SI{9.8e-3}{\metre\per\second\squared}) leads to an error of about \SI{0.5}{\metre}
+after \SI{10}{\second} and of \SI{18}{\metre} after one minute, and a similar quadratic
+growth appears in the logs of our own autopilot (cf.\ \cref{sec:val-dr}). Therefore,
+the vehicle needs an external reference, which can be a camera, a range sensor, radio
+beacons or a prior map. Further, in an unknown environment, the vehicle also has to
+detect the obstacles and plan a path around them.
 
-\subsection{Formal statement}
+\subsection{Problem formulation}
 
-Following our problem statement, the vehicle state at time $t$ is
+The problem is formulated in accordance with the project problem statement. The state
+of the vehicle at time $t$ is given by
 \begin{equation}
   \mathbf{x}_t = \left[\,\mathbf{p}_t,\;\mathbf{v}_t,\;\mathbf{q}_t,\;\mathbf{b}_a,\;\mathbf{b}_g\,\right],
 \end{equation}
-comprising position, velocity, attitude quaternion, and accelerometer and gyroscope
-biases. Given control/IMU inputs $\mathbf{u}_t$ and exteroceptive measurements
-$\mathbf{z}_{t,k}$ (camera features, LiDAR ranges, flow, rangefinder), the
-maximum-a-posteriori trajectory is
+where $\mathbf{p}_t, \mathbf{v}_t$ represent the position and velocity, $\mathbf{q}_t$
+represents the attitude quaternion, and $\mathbf{b}_a, \mathbf{b}_g$ represent the
+accelerometer and gyroscope biases respectively. Given the control and IMU inputs
+$\mathbf{u}_t$ and the exteroceptive measurements $\mathbf{z}_{t,k}$ (camera, LiDAR,
+optical flow, rangefinder), the estimation problem is to find the maximum a posteriori
+trajectory,
 \begin{equation}
   \mathbf{x}^{*}_{0:T} = \arg\max_{\mathbf{x}_{0:T}}\;
   p(\mathbf{x}_0)\prod_{t=1}^{T} p(\mathbf{x}_t\mid\mathbf{x}_{t-1},\mathbf{u}_t)
-  \prod_{k} p(\mathbf{z}_{t,k}\mid\mathbf{x}_t),
+  \prod_{k} p(\mathbf{z}_{t,k}\mid\mathbf{x}_t).
   \label{eq:map}
 \end{equation}
-which is solved recursively by an extended Kalman filter (EKF) or in batch by
-factor-graph optimisation \cite{dellaert2017factor}. In the present prototype the
-recursive solution is delegated to the autopilot's EKF3 where it is available, and a
-lightweight dead-reckoning front-end on the ground computer supplies the planner when
-it is not (\cref{sec:design-odom}).
+The problem in \eqref{eq:map} is solved recursively by an EKF, or in batch or over a
+sliding window by factor-graph optimisation \cite{dellaert2017factor}.
 
-\subsection{Target performance}
+\noindent\textit{Remark 1:} An estimator of our own is not implemented in the present
+prototype. When the autopilot's EKF3 publishes a valid local position, it is used
+directly; otherwise, a lightweight odometry node on the laptop provides the estimate
+(\cref{sec:design-odom}).
 
-We set the key performance indicators (KPIs) in \cref{tab:kpi}. They are
-\emph{targets for the final onboard system}. \Cref{sec:discussion} reports how far the
-current prototype has been verified against each.
+\subsection{Objectives}
+
+The key performance indicators (KPIs) decided at the start of the project are listed
+in \cref{tab:kpi}. It is to be noted that these targets correspond to the final, fully
+onboard vehicle and not to the prototype presented in this article, which was never
+expected to meet them. The status of each target is discussed in
+\cref{sec:discussion}.
 
 \begin{table}[H]
 \centering\small
-\caption{Project KPIs (from \code{docs/PROBLEM_STATEMENT.md}).}
+\caption{Project KPIs.}
 \label{tab:kpi}
 \begin{tabularx}{\textwidth}{l l L}
 \toprule
@@ -72,68 +81,80 @@ Endurance & $\ge\SI{30}{\minute}$ (objective 8) & -- \\
 \end{tabularx}
 \end{table}
 
-\subsection{Background and related work}
+\subsection{Related work}
 
-\paragraph{Exteroceptive references} Visual and visual--inertial odometry and SLAM
-(e.g.\ VINS-Mono \cite{qin2018vins}, ORB-SLAM3 \cite{campos2021orbslam3}) achieve
-sub-percent drift with light, inexpensive cameras, but fail in darkness, smoke and on
-textureless surfaces. Downward optical-flow sensors with a rangefinder
-\cite{honegger2013px4flow} give metric velocity at negligible compute cost but no map.
-2D and 3D LiDAR provide illumination-independent geometry and support occupancy-grid
-SLAM \cite{macenski2021slamtoolbox} at a weight and power cost. Radio beacons (UWB),
-fiducials, magnetic-anomaly (MAGNAV) and terrain-referenced (TERCOM) navigation need
-prior infrastructure or maps. Surveys of the space include \cite{balamurugan2016survey}.
+In the literature, vision is the most commonly used external reference. Visual-inertial
+systems such as VINS-Mono \cite{qin2018vins} and ORB-SLAM3 \cite{campos2021orbslam3}
+keep the drift below one percent of the distance travelled with small and low-cost
+sensors; however, they fail in darkness, in smoke and in front of textureless walls. A
+downward optical-flow sensor along with a rangefinder \cite{honegger2013px4flow}
+measures the body velocity at a very low computational cost, but it does not build a
+map. 2D and 3D LiDARs work under any lighting and support mapping
+\cite{macenski2021slamtoolbox}, at the cost of higher mass and power. UWB beacons,
+fiducial markers, magnetic anomaly navigation (MAGNAV) and terrain contour matching
+(TERCOM) require either an infrastructure in the area or a map prepared beforehand. A broader survey of these techniques are presented by Balamurugan et
+al.\ \cite{balamurugan2016survey}.
 
-\paragraph{Open robotics middleware} ROS~2 \cite{macenski2022ros2} with the Nav2
-navigation stack \cite{macenski2020marathon} offers costmaps, global planners, local
-controllers such as the dynamic window approach \cite{fox1997dwa}, and behaviour-tree
-mission logic \cite{colledanchise2018bt}. PX4 \cite{meier2015px4} and ArduPilot
-\cite{ardupilot} are the dominant open autopilots, communicating over MAVLink
-\cite{koubaa2019mavlink}.
+On the software side, ROS~2 \cite{macenski2022ros2} along with Nav2
+\cite{macenski2020marathon} already provides costmaps, global planners, local
+controllers such as the dynamic window approach \cite{fox1997dwa}, and mission logic
+based on behaviour trees \cite{colledanchise2018bt}. Further, PX4 \cite{meier2015px4}
+and ArduPilot \cite{ardupilot} are the two main open-source autopilots, both of which
+communicate over MAVLink \cite{koubaa2019mavlink}.
 
-\paragraph{Gap} Integrated, documented, reproducible GPS-denied systems for hobby-grade
-multirotors are rare. Commercial modules with onboard VIO exist but are closed, costly
-or discontinued. Academic systems are typically tied to bespoke airframes and high-end
-compute. There is a practical need for an \emph{incremental} path: a system that can be
-assembled from parts already found in student laboratories, that exposes every signal
-for inspection, and that can migrate towards fully onboard processing.
+However, only a few GNSS-free systems could be found that can be reproduced on a hobby
+airframe. The commercial onboard modules are closed, expensive or discontinued, and
+most of the research platforms are based on custom frames and costly computers. Given
+these observations, an incremental approach that a student laboratory can build from
+the parts it already owns, in which every signal can be inspected, and which allows the
+processing to be moved onto the vehicle one component at a time, is still missing in
+the literature.
 
-\subsection{Contribution}
+\subsection{Contributions}
 
-Our main contributions are:
-\begin{enumerate}[leftmargin=*,itemsep=1pt]
-  \item a structured trade study of 15 GPS-denied navigation modalities with
-    multi-criteria scoring for three mission profiles (\cref{sec:design-trade});
-  \item a companion-computer architecture that adds 2D LiDAR, optical-flow odometry,
-    Nav2 planning and semantic perception to an unmodified ArduPilot vehicle, using
-    only USB connections on the airframe (\cref{sec:arch});
-  \item a latency-engineered Wi-Fi link with single-datagram encodings, QoS marking,
-    clock synchronisation and per-stream health metrics (\cref{sec:design-link});
-  \item a layered command-safety design: arming and mode gating, speed clamping,
-    stale-command stop, a vibration guard and pilot override (\cref{sec:design-safety});
-  \item a hybrid YOLO--SAM segmentation module with explicit mask-quality gates and
-    unit tests (\cref{sec:design-perception});
-  \item a reproducible PX4/Gazebo simulation environment, including a generated office
-    world and frontier exploration (\cref{sec:op-sim});
-  \item a clear account of what we have and have not yet verified
-    (\cref{sec:validation,sec:discussion}).
-\end{enumerate}
+Towards this problem, we present a companion-computer architecture that adds a 2D
+LiDAR, optical-flow based odometry, Nav2 planning and semantic perception to an
+unmodified ArduPilot vehicle, with only USB peripherals attached to frame
+(\cref{sec:arch}). The choice of sensors is based on a comparison of 15 GNSS-free
+navigation modalities, which are scored separately for three mission profiles
+(\cref{sec:design-trade}). The Wi-Fi link is designed for low latency, such that
+every message fits in a single datagram, the critical traffic is DSCP-marked, the
+clocks are synchronised and each stream reports its own health
+(\cref{sec:design-link}). The velocity commands pass through a layered safety
+scheme, which consists of a) arming and mode gating, b) a velocity limit, c) a
+stale-command stop, d) a vibration lockout, and e) a permanent pilot override
+(\cref{sec:design-safety}). Besides, a hybrid YOLO--SAM segmentation node is
+developed with explicit and unit-tested checks on the mask quality
+(\cref{sec:design-perception}). Finally, a reproducible PX4--Gazebo simulation with
+a procedurally generated office world and autonomous exploration is presented
+(\cref{sec:op-sim}), and the validation keeps the logged measurements separate
+from the development notes, with the open items stated explicitly
+(\cref{sec:validation,sec:discussion}).
 
-\subsection{Prototype versus design target}
+The rest of the article is organised as it follows: \cref{sec:arch} describes the hardware
+and the system architecture; \cref{sec:design} presents the design methodology and its
+technical justification; \cref{sec:designfiles,sec:bom} summarise the design files and
+the bill of materials respectively; \cref{sec:build,sec:operation} give the build and
+operation instructions; and \cref{sec:validation,sec:discussion} present the validation
+and discuss the results, limitations and future work.
+
+\subsection{Prototype and target design}
 \label{sec:proto-vs-target}
 
-We describe two hardware configurations, and it is worth keeping them apart:
+Two different vehicles are discussed in this article, and they should not be confused
+with each other.
 \begin{description}[leftmargin=1em,itemsep=2pt]
-  \item[Current prototype (implemented).] F450 quadrotor with a Pixhawk~6C running ArduPilot, YDLIDAR G2, USB
-    camera and autopilot-attached optical flow/rangefinder. A Raspberry Pi streams the
-    sensor data to a GPU laptop, which performs estimation, planning and perception.
-    All software in \cref{sec:arch,sec:design,sec:build,sec:operation} refers to this
-    configuration.
-  \item[Design target (specified, not yet built).] A SC132GS stereo camera,
-    Raspberry Pi~5 (8\,GB), Holybro Kakute H7 running PX4 and an ELRS radio link, with
-    \emph{all} processing onboard (\cref{tab:bom-target}). Our timeline
-    (\cref{tab:timeline}) places this in phases~1--6.
+  \item[Current prototype (built).] An F450 quadrotor equipped with a Pixhawk~6C running
+    ArduPilot, a YDLIDAR G2 laser scanner, a USB camera, and an optical-flow sensor and
+    a rangefinder connected to the autopilot. A Raspberry Pi forwards all the sensor
+    data to a laptop with a GPU, where the state estimation, planning and perception
+    are performed. All the hardware described in
+    \cref{sec:arch,sec:design,sec:build,sec:operation} refers to this vehicle.
+  \item[Target design (not yet built).] An SC132GS stereo camera, a Raspberry~Pi~5
+    (8\,GB), a Holybro Kakute H7 running PX4 and an ELRS radio link, with \emph{all}
+    the processing performed onboard (\cref{tab:bom-target}). This design is
+    addressed in Phases 1--6 of the timeline (\cref{tab:timeline}).
 \end{description}
-Off-board processing is not part of the final design. We use the ground laptop as a
-development step, because it lets us watch every intermediate signal while the
-algorithms are still being tuned.
+Offloading the computation to a laptop is only a development convenience, which will
+not be retained in the final design. The reasons for adopting it at this stage are
+given in \cref{sec:arch}.

@@ -1,0 +1,524 @@
+%% ---------------------------------------------------------------------
+\section{Validation and characterisation}
+\label{sec:validation}
+
+\subsection{Provenance of the evidence}
+
+The results in this section do not all carry the same weight, so \cref{tab:evidence}
+records the source of each. \emph{Logged} denotes data stored in the repository, while
+\emph{dev.\ notes} denotes values measured during development whose raw data were not
+retained. Only two tests were flown on the real vehicle: a \SI{7}{\minute} hover over
+grass, measured against ground marks, and an autonomous square path with obstacle
+avoidance (\cref{sec:val-hwdemo}). The simulated flights are evaluated against Gazebo
+ground truth in \cref{sec:val-simlogs}.
+
+\begin{table}[H]
+\centering\small
+\caption{Validation evidence and its provenance.}
+\label{tab:evidence}
+\begin{tabularx}{\textwidth}{p{4.6cm} p{2.0cm} L}
+\toprule
+\textbf{Item} & \textbf{Source} & \textbf{Basis} \\
+\midrule
+Unit tests of segmentation logic & logged & 17 tests executed, \cref{sec:val-tests} \\
+Bench sensor characterisation & logged & 25\,s autopilot log, \code{report/data/bench_telemetry_2026-11-15.csv} \\
+ZUPT detector evaluation & logged & same log, bridge's parameters \\
+IMU dead-reckoning drift & logged & same log, strapdown integration \\
+Segmentation timing & logged & 100 frames $\times$ 3 configurations on RTX~4050 \\
+Link-latency reductions & dev.\ notes & single-host measurement \\
+Segmentation latency on vehicle feed & dev.\ notes & launch-file comment \\
+Topic rates on the real vehicle & dev.\ notes & quick-start notes \\
+LiDAR revolution rate, flag rate & dev.\ notes & source comment, \code{lidar_udp_streamer.py} \\
+Real-vehicle hover drift & logged & \SI{7}{\minute} \code{GUIDED} hover at \SI{2.5}{\metre} over grass, ground marks \\
+Autonomous square path + avoidance & logged & video (\cref{fig:hwdemo}) \\
+Simulation behaviour & dev.\ notes & qualitative, video (\cref{fig:sim}) \\
+Simulation flight metrics & logged & 26 PX4 SITL logs with Gazebo truth, \cref{sec:val-simlogs} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Unit tests}
+\label{sec:val-tests}
+
+The mask fusion and rasterisation logic of the segmenter is independent of ROS and
+could therefore be tested in isolation. Seventeen \code{pytest} cases cover the IoU
+computation, box enlargement and clipping, acceptance of a valid SAM mask, fallback to
+YOLO on a low SAM score or on disagreement between the two, clipping of masks that leak
+outside the box, rejection of empty masks, partial refinement, the detection-only and
+no-SAM modes, the rasterisation order of overlapping masks, and the identification of
+the SAM model variants. All seventeen pass on the test machine (\code{17 passed in
+0.10s}). The ROS packages additionally carry the standard \code{flake8},
+\code{pep257} and copyright tests.
+
+\subsection{Bench characterisation of the autopilot sensors}
+\label{sec:val-bench}
+
+\paragraph{Set-up} The vehicle rested on a bench, disarmed, without a flight battery
+(the voltage read \SI{0.19}{\volt}) and without GNSS (0 satellites). On 2026-11-15,
+\SI{24.93}{\second} of telemetry forwarded by the Pi were recorded on the laptop with
+\code{plotjuggler_bridge.py}, giving 243 samples. The log predates the change to
+\SI{30}{\hertz} message intervals, so samples arrived at about \SI{9.91}{\hertz}
+($\SI{103.0}{}\pm\SI{17.0}{\milli\second}$ apart) with a single gap of
+\SI{302.6}{\milli\second}. The vehicle was pitched nose-up by \SI{12.96}{\degree}. It
+was disturbed at about \SI{5}{\second} and again between
+\SIrange{13}{16}{\second}; the cause was not noted.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{bench_sensor_noise.pdf}
+\caption{Bench log with the vehicle stationary and disarmed. (a) Accelerometer
+deviation from its mean; (b) gyroscope rate; (c) altitude from static pressure via
+\cref{eq:baro}; (d) downward rangefinder. Around \SI{13}{\second} there is a brief
+disturbance, chiefly about the yaw axis.}
+\label{fig:bench}
+\end{figure}
+
+\begin{table}[H]
+\centering\small
+\caption{Sensor statistics from the bench log (\cref{fig:bench}). $\sigma$ is the
+standard deviation over the whole log, including the disturbances.}
+\label{tab:bench}
+\begin{tabular}{l S[table-format=4.1] S[table-format=1.2] l}
+\toprule
+\textbf{Channel} & {\textbf{Mean}} & {$\bm{\sigma}$} & \textbf{Remark} \\
+\midrule
+Accel $x$ (\si{\milli\gacc}) & 199.1 & 4.47 & pitch $\approx$\SI{13}{\degree} projects gravity \\
+Accel $y$ (\si{\milli\gacc}) & 14.3 & 5.93 & \\
+Accel $z$ (\si{\milli\gacc}) & -983.6 & 3.29 & $\lVert\mathbf{f}\rVert = 1003.6\pm\SI{2.9}{\milli\gacc}$ \\
+Gyro $x$ (\si{\degree\per\second}) & 0.096 & 0.55 & \\
+Gyro $y$ (\si{\degree\per\second}) & 0.030 & 0.59 & \\
+Gyro $z$ (\si{\degree\per\second}) & -0.053 & 1.73 & inflated by the yaw transient \\
+Static pressure (\si{\hecto\pascal}) & 895.01 & 0.0092 & resolution \SI{0.01}{\hecto\pascal} \\
+Baro altitude (\si{\centi\metre}) & {--} & 8.46 & peak-to-peak \SI{36.8}{\centi\metre} \\
+Rangefinder (\si{\centi\metre}) & 13.55 & 0.51 & \SI{1}{\centi\metre} quantisation \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Results} The specific-force noise was
+$\sigma\lVert\mathbf{f}\rVert=\SI{2.9}{\milli\gacc}$, close to the value assumed when
+the ZUPT thresholds were chosen. The barometric altitude was considerably worse than
+expected, wandering by tens of centimetres ($\sigma=\SI{8.5}{\centi\metre}$,
+\SI{37}{\centi\metre} peak-to-peak). Most of this is explained by the
+\SI{0.01}{\hecto\pascal} resolution of the reported pressure, one step of which
+corresponds to roughly \SI{9}{\centi\metre} of altitude, and it is the reason the
+rangefinder precedes the barometer in the altitude priority (\cref{sec:design-odom}).
+The rangefinder, \SI{13.5}{\centi\metre} above the floor, only toggled between
+adjacent centimetre values ($\sigma=\SI{0.5}{\centi\metre}$).
+
+\subsection{ZUPT detector}
+\label{sec:val-zupt}
+
+The detector was re-implemented offline with the bridge's parameters (\cref{eq:zupt})
+and applied to the bench log (\cref{fig:zupt}). It classified 96.2\% of the 237
+one-second windows as stationary. The specific-force test never failed: its largest
+$\sigma$ was \SI{10.4}{\milli\gacc}, below the \SI{15}{\milli\gacc} threshold, with a
+median of \SI{1.6}{\milli\gacc}. The remaining 3.8\% failed the angular-rate test, all
+of them during the disturbance between \SIrange{13}{15}{\second}, where the mean
+$\lVert\bm\omega\rVert$ reached \SI{6.45}{\degree\per\second} against a median of
+\SI{0.43}{\degree\per\second}. The yaw changed by about \SI{1}{\degree} during this
+event, so the vehicle was in fact rotating and the non-stationary decision was
+correct. When the vehicle is truly at rest, both statistics lie about an order of
+magnitude below their thresholds.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{zupt_detector.pdf}
+\caption{ZUPT detector statistics over the bench log, with the bridge's thresholds
+dashed. A window counts as stationary only if both curves lie under their
+thresholds.}
+\label{fig:zupt}
+\end{figure}
+
+\subsection{Inertial dead-reckoning drift}
+\label{sec:val-dr}
+
+To quantify how quickly inertial-only navigation diverges, the logged attitude was used
+to rotate the measured specific force into NED, gravity was subtracted, and the result
+was integrated twice. Since the vehicle did not move, every metre of position obtained
+in this way is error. The test is deliberately simple, without any filter and with only
+\SI{10}{\hertz} data; it illustrates the growth of the error and says nothing about the
+performance of the autopilot's EKF.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{imu_dead_reckoning.pdf}
+\caption{Horizontal position error from strapdown integration of the stationary log:
+(a) with no compensation; (b) with the mean NED acceleration over the first second
+subtracted.}
+\label{fig:dr}
+\end{figure}
+
+\begin{table}[H]
+\centering\small
+\caption{Horizontal dead-reckoning error on a stationary vehicle.}
+\label{tab:dr}
+\begin{tabular}{l S[table-format=2.2] S[table-format=2.2] S[table-format=2.2] S[table-format=2.2]}
+\toprule
+& {$t=\SI{5}{\second}$} & {$t=\SI{10}{\second}$} & {$t=\SI{20}{\second}$} & {$t=\SI{24.9}{\second}$} \\
+\midrule
+Uncompensated (\si{\metre}) & 3.55 & 14.17 & 56.08 & 86.50 \\
+Static bias removed (\si{\metre}) & 0.14 & 0.69 & 2.95 & 4.56 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Without compensation the residual horizontal acceleration averaged $-0.146$ north and
+\SI{0.238}{\metre\per\second\squared} east, i.e.\ \SI{0.279}{\metre\per\second\squared}
+($\approx$\SI{28}{\milli\gacc}) in magnitude. Substituting this into
+\cref{eq:bias-drift} gives $\tfrac12(0.279)(24.9)^2=\SI{86.5}{\metre}$, in agreement
+with the integrated result. The residual combines several sensor error sources, which
+were not separated here. Subtracting the mean acceleration of the first second improves
+matters considerably, yet the error still reaches \SI{4.6}{\metre} in
+\SI{25}{\second}, which is 90 times the \SI{5}{\centi\metre} target in one
+twenty-fourth of the time it allows. Inertial sensing alone is thus far from adequate,
+which is precisely why optical flow, LiDAR and the ZUPT were added.
+
+\subsection{Segmentation latency}
+\label{sec:val-seg}
+
+\paragraph{Method} \code{HybridSegmenter} was instantiated with the same weights as on
+the vehicle (\code{yolov8n-seg.pt}, \code{sam2.1_t.pt}). For each configuration, 10
+warm-up runs were followed by 100 timed runs on a single 640$\times$480 image, matching
+the camera resolution, with explicit GPU synchronisation before and after each run. The
+host had an NVIDIA RTX~4050 Laptop GPU with PyTorch 2.5.1 (CUDA 12.1) and Ultralytics
+8.4.70, and YOLO ran in FP16. The test image was Ultralytics' \code{bus.jpg} resized to
+640$\times$480; it contains four objects, all of which were refined by SAM.
+
+\begin{table}[H]
+\centering\small
+\caption{Per-frame latency of the hybrid segmenter (100 frames each).}
+\label{tab:seg}
+\begin{tabular}{l S[table-format=2.1] S[table-format=2.1] S[table-format=2.1] S[table-format=1.2] S[table-format=2.1] S[table-format=2.1] S[table-format=3.0]}
+\toprule
+\textbf{Configuration} & {\textbf{Mean}} & {\textbf{Median}} & {\textbf{p95}} & {\textbf{SD}} & {\textbf{YOLO}} & {\textbf{SAM}} & {\textbf{FPS}} \\
+ & {(ms)} & {(ms)} & {(ms)} & {(ms)} & {(ms)} & {(ms)} & \\
+\midrule
+YOLO only & 5.6 & 5.4 & 6.6 & 0.58 & 4.1 & {--} & 179 \\
+YOLO + SAM~2.1-t @\SI{768}{px} & 31.6 & 31.5 & 33.3 & 0.73 & 4.3 & 25.4 & 32 \\
+YOLO + SAM~2.1-t @\SI{1024}{px} & 51.4 & 51.3 & 52.8 & 0.81 & 4.5 & 44.8 & 19 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.78\textwidth]{seg_benchmark.pdf}
+\caption{Latency breakdown of the hybrid segmenter on the RTX~4050 Laptop GPU.}
+\label{fig:segbench}
+\end{figure}
+
+\paragraph{Results} SAM dominates the cost, accounting for 80--87\% of each frame.
+Reducing its input from \SI{1024}{px} to \SI{768}{px} lowers the total by 39\% to
+\SI{31.6}{\milli\second}, i.e.\ 32 frames per second. Since the camera delivers only
+\SI{15}{\hertz}, about half of this rate, segmentation is not the bottleneck of the
+system. The figures are consistent with the earlier measurements on the vehicle feed
+(\SI{36}{\milli\second} and \SI{50}{\milli\second}; \cref{sec:design-perception}),
+and the run-to-run variation was below \SI{1}{\milli\second}.
+
+\paragraph{Qualitative results} \Cref{fig:seg} shows the output of the same node,
+with the same weights and a \SI{640}{px} input, on one frame from the vehicle camera in
+the laboratory and on five openly licensed photographs. The laboratory frame exposes
+the weaknesses: a partly visible object at the left edge is labelled \emph{car}
+(0.45), and the chairs are detected with only moderate confidence (0.40--0.74). In the
+other images, 14 classes are detected, among them people, animals, vehicles, furniture
+and tableware, and almost every mask is SAM-refined ([S]). The boundaries follow
+animal legs, chair frames and vehicle outlines much more closely than the raw YOLO
+masks. Errors remain, however. Several different vegetables on the plate in (d) are
+all labelled \emph{carrot}, and small or distant objects either keep their YOLO masks
+([Y]) or are missed.
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}[t]{0.32\textwidth}
+  \includegraphics[width=\linewidth]{segmented_result.jpg}
+  \caption{Lab frame, vehicle camera stream.}
+\end{subfigure}\hfill
+\begin{subfigure}[t]{0.32\textwidth}
+  \includegraphics[width=\linewidth]{seg_iitmandi_stable.jpg}
+  \caption{Ponies near a stable.}
+\end{subfigure}\hfill
+\begin{subfigure}[t]{0.32\textwidth}
+  \includegraphics[width=\linewidth]{seg_iitmandi_guesthouse.jpg}
+  \caption{Guest house.}
+\end{subfigure}\\[4pt]
+\begin{subfigure}[t]{0.32\textwidth}
+  \includegraphics[width=\linewidth]{seg_iitmandi_food.jpg}
+  \caption{Dish at a restaurant.}
+\end{subfigure}\hfill
+\begin{subfigure}[t]{0.32\textwidth}
+  \includegraphics[width=\linewidth]{seg_cafe.jpg}
+  \caption{Caf\'e interior.}
+\end{subfigure}\hfill
+\begin{subfigure}[t]{0.32\textwidth}
+  \includegraphics[width=\linewidth]{seg_street.jpg}
+  \caption{Street scene.}
+\end{subfigure}
+\caption{Hybrid YOLO--SAM segmentation output. [S] marks a SAM-refined mask, [Y] a YOLO
+fallback. Photographs (b)--(f) are from Wikimedia Commons, cropped to 4:3:
+(b, d) Timothy A.~Gonsalves; (c) Navneet Sharma; (e) Bahnfrend, all CC~BY-SA~4.0;
+(f) Colin Smith, CC~BY-SA~2.0. The annotated versions are shared under the same licences.}
+\label{fig:seg}
+\end{figure}
+
+\subsection{Link latency}
+\label{sec:val-link}
+
+\Cref{tab:latency} compares the latencies before and after the changes of
+\cref{sec:design-link}. It should be stressed that all values were measured on a single
+host, so they include software and queueing delays but not the time on air. The
+latency instrumentation of \cref{eq:latency} is in place, but over-the-air latency has
+not yet been recorded.
+
+\begin{table}[H]
+\centering\small
+\caption{Software-path latency before and after optimisation (project measurement,
+single host; Wi-Fi time excluded).}
+\label{tab:latency}
+\begin{tabularx}{\textwidth}{l l l L}
+\toprule
+\textbf{Path} & \textbf{Before} & \textbf{After} & \textbf{Main change} \\
+\midrule
+Pixhawk $\rightarrow$ telemetry sent & \SI{28}{\milli\second} (up to 100) & \SI{5}{\milli\second} & 30\,Hz message intervals, event-driven send \\
+Telemetry $\rightarrow$ \topic{/odom} & \SI{20}{\milli\second} @ 10\,Hz & \SI{2}{\milli\second} @ 30\,Hz & publish on arrival, drain backlog \\
+\topic{/cmd_vel} $\rightarrow$ Pixhawk & \SI{54}{\milli\second} (up to 100) & \SI{1.4}{\milli\second} & forward on arrival, wake listener \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.78\textwidth]{link_latency.pdf}
+\caption{Software-path latency before and after the link was optimised
+(\cref{tab:latency}). Commands now pass 39 times faster.}
+\label{fig:latency}
+\end{figure}
+
+On the vehicle, the nominal rates are about \SI{30}{\hertz} on \topic{/odom},
+\SI{7}{\hertz} on \topic{/scan} (6.4 revolutions per second) and \SI{15}{\hertz} for
+the camera. One lesson concerned rate limiting. The telemetry was initially throttled
+by sleeping between transmissions, which turned out to delay fresh data by about
+\SI{15}{\milli\second} (median). The streamer now simply skips a transmission that
+comes too early (\cref{fig:flow-telemetry}).
+
+\subsection{Flight tests on the real vehicle}
+\label{sec:val-hwdemo}
+
+\paragraph{Hover drift} Without GNSS and aided only by optical flow and the
+rangefinder, the vehicle held position in \code{GUIDED} mode for \SI{7}{\minute} at
+\SI{2.5}{\metre} above grass. Its displacement was measured with ground marks, a tape
+and the flight video. Over the hover it drifted \SI{1.6}{\metre} horizontally, about
+\SI{0.23}{\metre\per\minute}, which is roughly ten times better than the
+$\ge$\SI{2}{\metre\per\minute} of a typical GNSS-free fallback (\cref{tab:kpi}). In
+contrast to the inertial-only case (\SI{86.5}{\metre} in \SI{25}{\second},
+\cref{sec:val-dr}), the drift did not keep growing. It nevertheless exceeds the
+\SI{5}{\centi\metre}-in-\SI{10}{\minute} target by more than a factor of thirty, over
+a shorter period. Moreover, with a single trial measured by tape and video, only the
+order of magnitude of the drift can be stated. \Cref{fig:driftcmp} places the hover
+result next to the inertial-only drift of the same autopilot.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{drift_comparison.pdf}
+\caption{Horizontal position error over time, on log--log axes. The inertial-only
+curves come from the stationary bench log (\cref{sec:val-dr}). The green point marks
+the \SI{7}{\minute} flow-and-rangefinder hover at \SI{2.5}{\metre} over grass; only its
+end point was measured. The dotted line is a typical GNSS-free fallback, and the star
+is the hover-drift KPI.}
+\label{fig:driftcmp}
+\end{figure}
+
+\paragraph{Autonomous square path with obstacle avoidance} The second flight took
+place outdoors at night and was recorded on video (\url{https://youtu.be/y1GYuHiDs4U},
+\cref{fig:hwdemo}). Nav2 flew the vehicle around a square path among trees in
+\code{GUIDED} mode, with the pilot performing only take-off and landing and otherwise
+observing. Trunks and foliage appeared in the live costmap as lethal cells with an
+inflation zone, and the planner routed around them. In near darkness, the flight
+exercised the complete chain on the real vehicle: onboard sensing, the Wi-Fi link,
+state estimation, costmaps, planning and gated velocity commands back to the
+autopilot. What the test does not provide is a measurement. Without an external
+reference for the true pose, neither the path-tracking error nor the avoidance success
+rate can be reported.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{hardware_demo.jpg}
+\caption{Autonomous square-path flight with obstacle avoidance, outdoors at night.
+Left: the quadcopter flying. Right: the live RViz view on the ground computer, showing
+obstacles (trees) seen by the LiDAR, their inflated Nav2 costmap, and the estimated
+pose of the vehicle in red. Frame taken from the video at
+\url{https://youtu.be/y1GYuHiDs4U}.}
+\label{fig:hwdemo}
+\end{figure}
+
+\subsection{Simulation}
+
+\Cref{fig:sim} shows a frame from a recorded run in the office world
+(\code{sim_office.launch.py}; video at \url{https://youtu.be/bwV-gUs8EIc}). Free space
+appears only in rooms that the vehicle has already observed, as expected of frontier
+exploration, and once no frontiers remain the vehicle returns to its starting
+point.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{sim.png}
+\caption{Autonomous exploration of the simulated office (PX4 SITL, Gazebo Harmonic,
+ROS~2). Left: the Gazebo scene, with the x500 in the corridor. Right: RViz, showing the
+SLAM map, the inflated costmaps, the LiDAR scan, frontier markers in green and the
+planned path. The full run is on video at \url{https://youtu.be/bwV-gUs8EIc}.}
+\label{fig:sim}
+\end{figure}
+
+The simulation proved valuable during development. Several design elements exist
+only because a failure was first observed there: the custom behaviour tree, the
+velocity-projection safety filter (\cref{sec:design-safety}), and a single-instance
+guard that prevents duplicate nodes, which had been producing floods of
+\code{TF_OLD_DATA} warnings.
+
+\subsection{Quantitative evaluation of the simulated flights}
+\label{sec:val-simlogs}
+
+\paragraph{Data set} The data come from a single working session on 20 November 2026,
+which produced 34 PX4 logs. In 26 of them the vehicle was armed in \code{OFFBOARD} for
+at least \SI{30}{s}, for a total of \SI{6213}{s} (\SI{1.7}{h}): nine flights in the
+office and 17 in Baylands, six of the latter from the open-field spawn. From each log
+we extracted the Gazebo ground truth, the EKF2 estimate, the velocity setpoints, the
+LiDAR scan as seen by PX4 (72 sectors of \ang{5}) and the flight mode, and resampled
+everything onto a common \SI{5}{Hz} time base. The start and end of each exploration,
+and the reason for stopping, were taken from the \code{explore_lite} logs.
+
+Evaluation starts \SI{15}{s} after the \code{OFFBOARD} transition, to exclude the
+take-off, and ends when \code{OFFBOARD} ends. A \emph{fall} is defined as the vehicle
+dropping below \SI{0.5}{m} while a climb is commanded, and in flights with a fall the
+evaluation stops \SI{2}{s} before the first one. Three caveats apply. The software was
+not identical across runs. EKF2 fused simulated GNSS in every run
+(\code{EKF2_GPS_CTRL}${}=7$), so its errors are those of a GNSS-aided system. Finally,
+the Gazebo sensors are ideal.
+
+\paragraph{Consistency of the simulated LiDAR} As a first check on the data handling
+and frame conventions, all LiDAR returns of one complete exploration were projected
+with the ground-truth pose and binned into \SI{10}{cm} cells (\cref{fig:simmap}a). Of
+the cells hit 20 times or more, 78\% lie within \SI{0.15}{m} of geometry tall enough to
+reach the scan plane. Furniture below the plane produces no returns at all, as intended
+in the world design (\cref{sec:op-sim}).
+
+\begin{figure}[p]
+\centering
+\includegraphics[width=0.84\textwidth]{sim_office_map.pdf}
+\caption{The office world seen from above (from \code{office.sdf}).
+(a)~Run 21:45:12~UTC, one complete autonomous exploration, showing the ground-truth
+flight path and the LiDAR returns accumulated at the ground-truth pose.
+(b)~The nine office flights, each path drawn up to its first fall. Crosses show where
+each fall started (\cref{tab:simincidents}).}
+\label{fig:simmap}
+\end{figure}
+
+\paragraph{Exploration} Three office flights continued until \code{explore_lite}
+reported that every frontier had been visited or attempted, after which the vehicle
+returned towards the lobby:
+\begin{itemize}[nosep]
+  \item 21:45:12: \SI{414}{s} of exploration and \SI{105.5}{m} flown, without a fall;
+  \item 21:53:59: \SI{488}{s} and \SI{98.6}{m}, also without a fall;
+  \item 21:32:57: \SI{480}{s} with one fall, after which the vehicle climbed back and
+    continued.
+\end{itemize}
+Run 21:45:12 (\cref{fig:simmap}a, \cref{fig:simts}) entered every room except
+office~A, which it mapped from the doorway. All office flights, together with every
+Baylands flight longer than \SI{10}{m}, are listed in \cref{tab:simruns}.
+
+\begin{table}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{3.2pt}
+\caption{Simulated flights (PX4 SITL + Gazebo, with truth taken from Gazebo).
+Height: error in height above the floor relative to the commanded height. Speed: true
+horizontal speed. Track: RMS of commanded minus estimated velocity. Clear.: nearest
+LiDAR return. $<$0.65: fraction of time spent inside the bridge's stop distance.
+Est.: horizontal error of EKF2, \textbf{GPS-aided}. Baylands*: open-field spawn.}
+\label{tab:simruns}
+\input{data/sim/sim_runs_table.tex}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{sim_office_timeseries.pdf}
+\caption{One complete office exploration, run 21:45:12~UTC. (a) Height above the
+floor, with the \SI{1.5}{m} command. (b) Commanded and achieved horizontal speed, with
+the \SI{0.5}{m/s} limit. (c) Nearest LiDAR return, with the bridge's two safety
+distances.}
+\label{fig:simts}
+\end{figure}
+
+\paragraph{Speed and velocity tracking} The commanded speed never exceeded the limit
+of \SI{0.5}{m/s} in the office and \SI{1.0}{m/s} in Baylands. The 95th percentile of
+the true speed was \SI{0.52}{m/s} in the office and \SI{0.99}{m/s} in Baylands. The
+RMS velocity tracking error was 0.12--\SI{0.24}{m/s}, concentrated at abrupt goal
+changes (\cref{fig:simts}b). The speed distribution is bimodal
+(\cref{fig:simclear}b), since the vehicle spends most of its time either hovering
+while a new goal is selected or flying at the limit.
+
+\paragraph{Altitude hold} The RMS altitude error lay between 3 and \SI{14}{cm}.
+These averages, however, hide a problem. From 21:45 onwards, flights sagged by up to
+\SI{47}{cm} during braking and needed about \SI{3}{s} to recover (\cref{fig:simts}a).
+In this world that is hazardous, because the scan plane sits in the furniture-free band
+between \SI{1.1}{m} and \SI{2.0}{m} (\cref{sec:op-sim}), and dropping below it brings
+the vehicle among low furniture that the LiDAR cannot see. The 22:18:59 fall occurred
+in exactly this way.
+
+\paragraph{Obstacle clearance} In the two explorations without a fall, the nearest
+LiDAR return never came closer than \SI{0.62}{m}; they spent 0.4\% and 0.1\% of their
+time inside the \SI{0.65}{m} stop distance and none inside \SI{0.45}{m}
+(\cref{fig:simclear}a). The earlier flights behaved differently, spending 12--13\% of
+their time within \SI{0.65}{m}, mostly in doorways, and run 21:20:38 spent 29\% there
+before it fell.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{sim_clearance_speed.pdf}
+\caption{(a) Cumulative distribution of the nearest LiDAR return across the office
+flights, each taken up to its first fall. (b) Distribution of horizontal speed in the
+two complete explorations that had no fall.}
+\label{fig:simclear}
+\end{figure}
+
+\paragraph{Falls} Four office flights contained a fall (\cref{tab:simincidents};
+crosses in \cref{fig:simmap}b). Each began 0.11--\SI{0.31}{m} from the nearest
+object. As the x500 propellers extend to \SI{0.38}{m}, the most likely cause is a
+propeller strike. In 20:53:11 the obstacle was the end wall of the corridor; in
+21:20:38 and 21:32:57 it was the same potted plant beside the open-plan doorway, which
+later runs passed without difficulty; and in 22:18:59 the vehicle sank from
+\SI{1.6}{m} to \SI{0.9}{m} and struck a \SI{0.95}{m} chair below the scan plane. The
+end-wall case remains unexplained: the nearest return read \SI{0.62}{m}, more than the
+actual distance to the wall, and nothing in the logs accounts for the discrepancy. In
+every case the vehicle climbed back afterwards, and 21:32:57 went on to complete its
+exploration. One Baylands log (20:16:15) ends \SI{0.2}{s} after a sudden \SI{5}{m/s}
+jump. This may have been a crash, but it cannot be confirmed and is therefore not
+counted.
+
+\begin{table}[t]
+\centering\footnotesize
+\caption{Falls during the office flights. Time: from the start of \code{OFFBOARD} to
+the moment height began to fall. Position: Gazebo $x$ (east) and $y$ (north).
+Distance: from the centre of the vehicle to the closest object in \code{office.sdf}.
+LiDAR: nearest return over the preceding 3\,s.}
+\label{tab:simincidents}
+\input{data/sim/sim_incidents_table.tex}
+\end{table}
+
+\paragraph{Baylands} The longest Baylands flight with operator-selected goals
+(\SI{533}{s} in \code{OFFBOARD}, \SI{97.5}{m}) is shown in \cref{fig:simbay}a. In the
+scan plane the tree crowns appear as clusters of returns, and the path weaves between
+them with a minimum clearance of \SI{0.81}{m}.
+
+Over all flights longer than \SI{5}{m}, the horizontal EKF2 error with respect to
+ground truth stays at or below \SI{18}{cm} RMS, with a maximum of \SI{36}{cm}
+(\cref{fig:simbay}b). This figure carries little weight, since PX4 had GNSS throughout;
+it only shows that Nav2 received a steady pose.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{sim_baylands.pdf}
+\caption{Baylands, run 20:20:36~UTC. (a) Ground-truth path with the accumulated LiDAR
+returns, which show the tree crowns in the scan plane. (b) Horizontal error of the EKF2
+position estimate relative to Gazebo truth, with simulated GPS fused.}
+\label{fig:simbay}
+\end{figure}

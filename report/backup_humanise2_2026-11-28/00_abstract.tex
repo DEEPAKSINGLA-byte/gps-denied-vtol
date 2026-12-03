@@ -1,0 +1,12 @@
+%% Abstract text only; layout is set by \hxmaketitle in main.tex
+In this article, we present a low-cost companion-computer architecture with which an
+off-the-shelf Pixhawk quadrotor running ArduPilot can navigate without GNSS. A
+Raspberry Pi on the vehicle sends autopilot telemetry, 2D LiDAR scans and camera frames
+over Wi-Fi to a ground laptop. There, ROS~2 and Nav2 plan a path around obstacles while
+a hybrid YOLOv8--SAM~2.1 pipeline segments the scene. The resulting velocity commands
+go back to the vehicle, where they are executed only in \code{GUIDED} mode, capped at
+\SI{0.5}{\metre\per\second} and discarded once stale. We tested the system on the bench,
+in 26 PX4--Gazebo flights and on the real vehicle, which flew a square path among trees
+under Nav2 control. In a \SI{7}{\minute} hover without GNSS the vehicle drifted by
+\SI{1.6}{\metre}, far more than our \SI{5}{\centi\metre} target, and the path-tracking
+accuracy has not yet been measured.

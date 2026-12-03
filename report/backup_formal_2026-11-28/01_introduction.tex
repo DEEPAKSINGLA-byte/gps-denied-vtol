@@ -1,0 +1,150 @@
+%% ---------------------------------------------------------------------
+\section{Introduction and hardware in context}
+\label{sec:intro}
+
+\subsection{The GPS-denied navigation problem}
+
+Most small multirotors know where they are because they fuse GNSS with a cheap
+micro-electro-mechanical (MEMS) inertial measurement unit (IMU)
+\cite{groves2013principles}. GNSS, however, is not always there. It does not
+reach into mines, tunnels or most buildings, it degrades between tall buildings and
+under foliage, and someone who wants to can jam or spoof it
+\cite{humphreys2008spoofing}. Without the absolute fix the vehicle has to dead-reckon on
+its IMU, and a strapdown solution does not last long \cite{titterton2004strapdown}. An
+accelerometer bias $\mathbf{b}_a$ that nobody has corrected is integrated twice, which
+gives a position error of
+\begin{equation}
+  \delta\mathbf{p}(t) \;\approx\; \tfrac{1}{2}\,\mathbf{b}_a\,t^{2},
+  \label{eq:bias-drift}
+\end{equation}
+and any small attitude error $\delta\theta$ adds another
+$\tfrac12 g\,\delta\theta\,t^2$, because it tips part of gravity into the horizontal
+channel \cite{titterton2004strapdown}. The numbers get large quickly. A leftover bias of
+only \SI{1}{\milli\gacc} (\SI{9.8e-3}{\metre\per\second\squared}) is worth about
+\SI{0.5}{\metre} after \SI{10}{\second} and \SI{18}{\metre} after a minute, and our own
+autopilot logs show the same quadratic curve (\cref{sec:val-dr}). So the vehicle needs
+something outside itself to measure against: vision, range, radio, or a map of some
+field. In a place it has never been, it also has to see obstacles and get round them.
+
+\subsection{Formal statement}
+
+We use the formulation from the project's problem statement. The vehicle state at time
+$t$ is
+\begin{equation}
+  \mathbf{x}_t = \left[\,\mathbf{p}_t,\;\mathbf{v}_t,\;\mathbf{q}_t,\;\mathbf{b}_a,\;\mathbf{b}_g\,\right],
+\end{equation}
+made up of position, velocity, attitude quaternion, and the accelerometer and gyroscope
+biases. Given control/IMU inputs $\mathbf{u}_t$ and exteroceptive measurements
+$\mathbf{z}_{t,k}$ (camera features, LiDAR ranges, flow, rangefinder), we want the
+maximum-a-posteriori trajectory
+\begin{equation}
+  \mathbf{x}^{*}_{0:T} = \arg\max_{\mathbf{x}_{0:T}}\;
+  p(\mathbf{x}_0)\prod_{t=1}^{T} p(\mathbf{x}_t\mid\mathbf{x}_{t-1},\mathbf{u}_t)
+  \prod_{k} p(\mathbf{z}_{t,k}\mid\mathbf{x}_t).
+  \label{eq:map}
+\end{equation}
+An extended Kalman filter (EKF) solves this recursively; factor-graph optimisation
+solves it as a batch \cite{dellaert2017factor}. We did not write our own filter for the
+prototype. When the autopilot's EKF3 publishes a local position we use it, and when it
+does not, a small dead-reckoning front-end on the ground computer stands in for it
+(\cref{sec:design-odom}).
+
+\subsection{Target performance}
+
+At the start of the project we wrote down the targets in \cref{tab:kpi}. They are
+meant for the \emph{final onboard system}, not for the prototype in this report, which
+we never expected to meet them. \Cref{sec:discussion} goes through each one and says
+honestly how far we have got.
+
+\begin{table}[H]
+\centering\small
+\caption{Project KPIs (from \code{docs/PROBLEM_STATEMENT.md}).}
+\label{tab:kpi}
+\begin{tabularx}{\textwidth}{l l L}
+\toprule
+\textbf{Metric} & \textbf{Target} & \textbf{Typical fallback without GNSS} \\
+\midrule
+Trajectory error & $<0.5\%$ of distance flown & $>10\%$ \\
+Hover drift & $\le\pm\SI{5}{\centi\metre}$ over \SI{10}{\minute} & $\ge\SI{2}{\metre}$ per minute \\
+Update rate & state $\ge\SI{100}{\hertz}$, vision $\ge\SI{30}{\hertz}$ & dropped frames break the filter \\
+Compute power & $\le\SI{15}{\watt}$, onboard & needs off-board computing \\
+Illumination & \SIrange{0}{10000}{lux} and above & fails below \SI{50}{lux} \\
+Endurance & $\ge\SI{30}{\minute}$ (objective 8) & -- \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Background and related work}
+
+\paragraph{Exteroceptive references} Cameras are the obvious choice. Visual and
+visual--inertial systems such as VINS-Mono \cite{qin2018vins} and ORB-SLAM3
+\cite{campos2021orbslam3} get drift below one percent from small, inexpensive sensors,
+but they are only as good as what they can see, and darkness, smoke or a blank wall
+will defeat them. A downward optical-flow sensor with a rangefinder
+\cite{honegger2013px4flow} gives metric velocity for next to no computation, although
+it builds no map. LiDAR, whether 2D or 3D, measures geometry in any light and supports
+occupancy-grid SLAM \cite{macenski2021slamtoolbox}; what it costs is mass and power.
+Then there are UWB beacons, fiducial markers, magnetic-anomaly (MAGNAV) and
+terrain-referenced (TERCOM) navigation, all of which need either something installed
+in the environment or a map made in advance. Balamurugan et al.\
+\cite{balamurugan2016survey} give a wider survey.
+
+\paragraph{Open robotics middleware} We did not have to build planning from scratch.
+ROS~2 \cite{macenski2022ros2} and its Nav2 stack \cite{macenski2020marathon} already
+provide costmaps, global planners, local controllers such as the dynamic window
+approach \cite{fox1997dwa}, and mission logic written as behaviour trees
+\cite{colledanchise2018bt}. On the vehicle side, PX4 \cite{meier2015px4} and ArduPilot
+\cite{ardupilot} are the two main open-source autopilots, and both talk MAVLink
+\cite{koubaa2019mavlink}.
+
+\paragraph{Gap} When we looked for a GPS-denied system we could actually reproduce on
+a hobby-grade multirotor, we did not find much. The commercial modules with onboard VIO
+were closed, expensive or no longer on sale. The academic systems mostly assumed a
+custom airframe and a costly computer. What we wanted, and could not find, was a way
+to get there in steps: something a student lab could put together from parts it
+already had, where every signal along the way could be looked at, and which could be
+moved onto the vehicle one piece at a time.
+
+\subsection{Contribution}
+
+This report describes what we built towards that:
+\begin{enumerate}[leftmargin=*,itemsep=1pt]
+  \item a trade study of 15 GPS-denied navigation modalities, scored for three mission
+    profiles (\cref{sec:design-trade});
+  \item a companion-computer architecture that gives an unmodified ArduPilot vehicle
+    2D LiDAR, optical-flow odometry, Nav2 planning and semantic perception, with
+    nothing on the airframe but USB cables (\cref{sec:arch});
+  \item a Wi-Fi link tuned for low latency, with single-datagram encodings, QoS
+    marking, clock synchronisation and per-stream health metrics
+    (\cref{sec:design-link});
+  \item command safety built in layers: arming and mode gating, a speed clamp, a stop
+    on stale commands, a vibration guard and pilot override
+    (\cref{sec:design-safety});
+  \item a hybrid YOLO--SAM segmentation module whose mask-quality checks are explicit
+    and unit-tested (\cref{sec:design-perception});
+  \item a reproducible PX4/Gazebo simulation with a generated office world and frontier
+    exploration (\cref{sec:op-sim});
+  \item a validation that keeps logged measurements separate from development notes
+    and is open about what we have not yet verified
+    (\cref{sec:validation,sec:discussion}).
+\end{enumerate}
+
+\subsection{Prototype versus design target}
+\label{sec:proto-vs-target}
+
+Two different pieces of hardware come up in this report, and it is easy to mix them
+up:
+\begin{description}[leftmargin=1em,itemsep=2pt]
+  \item[Current prototype (implemented).] An F450 quadrotor with a Pixhawk~6C running
+    ArduPilot, a YDLIDAR G2, a USB camera, and optical flow and a rangefinder plugged
+    into the autopilot. A Raspberry Pi sends the sensor data to a laptop with a GPU,
+    and the estimation, planning and perception all happen there. Whenever
+    \cref{sec:arch,sec:design,sec:build,sec:operation} describe hardware, this is the
+    hardware they mean.
+  \item[Design target (specified, not yet built).] An SC132GS stereo camera, a
+    Raspberry Pi~5 (8\,GB), a Holybro Kakute H7 running PX4 and an ELRS radio link,
+    with \emph{everything} processed onboard (\cref{tab:bom-target}). Phases 1--6 of
+    the timeline cover it (\cref{tab:timeline}).
+\end{description}
+Sending the data to a laptop was a convenience for development and nothing more; the
+final design does not do it. \Cref{sec:arch} explains why we did it for now.

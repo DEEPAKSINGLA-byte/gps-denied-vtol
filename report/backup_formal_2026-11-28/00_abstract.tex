@@ -1,0 +1,32 @@
+%% Abstract text only; layout is set by \hxmaketitle in main.tex
+Take GNSS away from a multirotor (indoors, underground, under trees or under jamming)
+and it is left with its inertial solution, whose error grows with the square of time.
+We set out to give an ordinary Pixhawk-class ArduPilot quadrotor something better to
+navigate by, using cheap parts and open-source software. Our prototype carries a
+Raspberry Pi that does no processing of its own: it simply forwards the autopilot's
+telemetry (including optical flow and rangefinder), 360\textdegree{} scans from a
+YDLIDAR~G2 and camera video over Wi-Fi to a laptop. The laptop runs ROS~2 Humble. It
+rebuilds odometry from the telemetry, plans collision-free velocity commands with
+Nav2, and segments the video with YOLOv8 masks refined by Segment Anything~2.1. The
+commands come back to the vehicle over a MAVLink path that we deliberately made hard
+to misuse: nothing moves unless the pilot has armed the vehicle and selected
+\code{GUIDED}, horizontal speed is capped at \SI{0.5}{\metre\per\second}, and the
+vehicle stops if it hears nothing for \SI{0.5}{\second}. Rewriting the link software
+brought command forwarding down from \SI{54}{\milli\second} to
+\SI{1.4}{\milli\second} and telemetry-to-odometry from \SI{20}{\milli\second} to
+\SI{2}{\milli\second}, measured on a single host. We tested the system in several
+ways. A bench log gave us sensor noise figures and a check on the zero-velocity
+detector, and integrating the same log without any correction produced
+\SI{86.5}{\metre} of error in \SI{25}{\second}. On the GPU, segmentation took
+\SI{5.6}{\milli\second} per frame with YOLO alone and \SI{31.6}{\milli\second} with
+SAM. All 17 unit tests pass. We also scored 26 simulated flights (\SI{1.7}{h} in all)
+against Gazebo ground truth: the speed limits held, RMS height error stayed between 3
+and \SI{14}{cm}, and three explorations finished, but four office flights ended in a
+fall, which we think was a propeller catching an obstacle. On the real vehicle, Nav2
+flew a square path between trees, outdoors and at night. Hovering for
+\SI{7}{\minute} at \SI{2.5}{\metre} over grass without GNSS, it drifted
+\SI{1.6}{\metre}. That drift did not grow without bound, but it is still more than
+thirty times our \SI{5}{\centi\metre} target, and we have not yet measured trajectory
+accuracy against ground truth. The report finishes with the next stage we have
+specified: a stereo-vision design that does all its processing onboard, with a bill of
+materials of \INR{45{,}679}.

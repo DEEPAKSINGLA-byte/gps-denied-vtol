@@ -1,0 +1,179 @@
+%% ---------------------------------------------------------------------
+\section{Results, problems and next steps}
+\label{sec:discussion}
+
+\subsection{What we achieved}
+
+\begin{itemize}[leftmargin=*,itemsep=1pt]
+  \item \textbf{Real drone.} Nav2 flew our quadcopter around a square path between
+    trees, outside at night, without the pilot touching the sticks. In a separate
+    \SI{7}{\minute} hover in \code{GUIDED} mode at \SI{2.5}{\metre} above grass,
+    without GPS, it drifted \SI{1.6}{\metre} (\cref{sec:val-hwdemo}).
+  \item \textbf{Simulation} (26 flights, \SI{1.7}{h}, checked against Gazebo's true
+    positions). Three office explorations finished, each flying about \SI{100}{m} in
+    7--8 minutes, and two of them did it without touching anything. The speed limits
+    held (95\% of the time below \SI{0.52}{m/s}) and the height error (RMS) was
+    3--\SI{14}{cm}. The four falls showed us two real problems: the drone loses height
+    when it brakes, and it leaves too little space between obstacles and its propellers
+    (\cref{tab:simincidents}).
+  \item \textbf{The whole system.} We gave a normal, unmodified ArduPilot drone a
+    LiDAR, optical-flow position tracking, Nav2, object detection and health checks,
+    using only USB connections. Commands go through five safety layers, and the pilot
+    can take over at any moment.
+  \item \textbf{The link.} The software delay is now down to a few milliseconds
+    (\cref{tab:latency}). No data stream gets cut into pieces any more, and each one
+    reports its own health.
+  \item \textbf{Why outside sensors are needed.} Using only the IMU on real autopilot
+    data gave \SI{86.5}{\metre} of error in \SI{25}{\second}, and still
+    \SI{4.6}{\metre} after removing the average error. When the drone is still, the
+    standing-still check stays about ten times inside its limits.
+  \item \textbf{Object detection.} The combined YOLO and SAM detector takes
+    \SI{31.6}{\milli\second} per frame, so it is about twice as fast as the camera
+    needs. All 17 code tests pass.
+\end{itemize}
+
+\subsection{How close we are to our goals}
+
+\begin{table}[H]
+\centering\small
+\caption{Verification status of each KPI for the current prototype.}
+\label{tab:kpistatus}
+\begin{tabularx}{\textwidth}{p{2.8cm} p{3.2cm} L}
+\toprule
+\textbf{KPI} & \textbf{Status} & \textbf{Evidence / gap} \\
+\midrule
+Trajectory error $<0.5\%$ & Not measured & Requires flights with ground truth (motion capture, surveyed markers or total station). The trade study predicts 1.4--1.5\% for the prototype's sensing, i.e.\ above target \\
+Hover drift $\le\pm$\SI{5}{\centi\metre}/\SI{10}{\minute} & Not met & \SI{1.6}{\metre} over \SI{7}{\minute} in flight (\cref{sec:val-hwdemo}); about 10$\times$ better than GNSS-free fallback, over 30$\times$ the target \\
+State $\ge$\SI{100}{\hertz}, vision $\ge$\SI{30}{\hertz} & Partly & Ground \topic{/odom} $\approx$\SI{30}{\hertz} (autopilot EKF runs faster internally). Camera $\approx$\SI{15}{\hertz}, limited by the USB camera. Perception capacity 32\,FPS \\
+Compute $\le$\SI{15}{\watt} onboard & Not met by design & Processing is off-board on a GPU laptop in the prototype \\
+\SIrange{0}{10000}{lux} & Partly & LiDAR- and flow-based navigation is in principle independent of illumination; camera perception is not. Untested \\
+Endurance $\ge$\SI{30}{\minute} & Not met & Target battery is recorded as $\approx$\SI{10}{\minute} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{kpi_status.pdf}
+\caption{Each measurable KPI as a fraction of its target, on a log scale. We omit
+three: trajectory error, which we have not measured; onboard compute, which is off
+board by design; and illumination, which is untested. For hover drift the ratio is
+target over achieved, so 3\% corresponds to 32 times the allowed drift.}
+\label{fig:kpistatus}
+\end{figure}
+
+\subsection{Limitations}
+\label{sec:limitations}
+
+\begin{enumerate}[leftmargin=*,itemsep=2pt]
+  \item \textbf{Not enough flight tests on the real drone.} This is the biggest gap, and
+    we know it. The hover drift number (\SI{1.6}{\metre} in \SI{7}{\minute}) comes from
+    just one test at \SI{2.5}{\metre} above grass. The square-path flight had no outside
+    reference at all, so we cannot yet say how well it followed the path, how often it
+    avoided obstacles, or what the delay over real Wi-Fi is. The drift is also much
+    bigger than our goal. We have three possible reasons: the grass, which looks the
+    same everywhere and moves in the wind from the propellers; the flow sensor seeing
+    less detail from \SI{2.5}{\metre} up; and the settings of the autopilot's filter.
+    Flying the same test over a patterned mat at \SIrange{1}{1.5}{\metre} should tell
+    us which one it is. The simulation results (\cref{sec:val-simlogs}) use perfect
+    sensors, so they cannot replace real tests.
+  \item \textbf{Not enough space around obstacles in simulation.} Four of the nine
+    simulated office flights ended with a fall, most likely after a propeller touched
+    something (\cref{tab:simincidents}). Part of the reason is a mistake we made
+    ourselves. The bridge measures its \SI{0.65}{m} stopping distance from the LiDAR,
+    but the propellers stick out about \SI{0.38}{m} from the centre. Also, dropping by
+    up to \SI{47}{cm} when braking brought the drone down to the height of furniture
+    the LiDAR cannot see. Both must be fixed before the real drone flies indoors.
+  \item \textbf{Needing the laptop.} Without Wi-Fi there is no path planning and no
+    object detection. If the link drops, the drone stops safely, because old commands
+    are ignored and the autopilot holds its position, but the mission is over. Our fix
+    is to do all the processing on the drone in the final design.
+  \item \textbf{No correction when coming back to a known place.} On the real drone,
+    Nav2 works in a frame that moves with the drone (\code{odom}). So far we have only
+    used SLAM in simulation. Position from optical flow drifts more the further you
+    fly. Nothing in the laptop software combines flow, LiDAR and IMU in a proper way
+    that weighs how much to trust each one, and \code{/odom} does not say how
+    uncertain it is.
+  \item \textbf{A flat sensor in a 3D world.} The LiDAR sees only one flat slice, and
+    nothing above or below it. We designed the simulated office around this
+    (\cref{sec:op-sim}), but real rooms will not be so kind. The \code{scan_to_3d} map
+    is only for looking at. The obstacle maps do not use it.
+  \item \textbf{Guessed sensor positions.} The LiDAR and camera positions are still
+    guesses, and every build needs its own measurement (\cref{sec:build-calib}).
+  \item \textbf{Optical-flow assumptions.} The formula assumes a flat floor and a
+    correct \code{FLOW_ORIENT_YAW}. Over plain or shiny floors the flow quality drops.
+    Readings below quality 20 are thrown away, and then the speed is set to zero.
+  \item \textbf{Simulation is not real life.} In simulation PX4 flies in OFFBOARD mode
+    with pretend GPS. The real drone runs ArduPilot in \code{GUIDED} mode with no GPS at
+    all. The extra LiDAR safety filter also exists only in the simulation.
+  \item \textbf{Numbers from books.} The numbers in our comparison of 15 options are
+    typical values from papers and books, not our own measurements.
+\end{enumerate}
+
+\subsection{What we want to do next}
+
+There is a lot left to do. Roughly in the order suggested by the timeline
+(\cref{tab:timeline}) and the problems above:
+\begin{enumerate}[leftmargin=*,itemsep=2pt]
+  \item \textbf{Proper flight tests.} Repeat the hover test and fly figure-of-eight
+    paths, this time with an outside way to measure the true position. From those,
+    report the path error (RMSE), the drift as a percentage of distance, how often
+    obstacles are avoided, and how much the delay over real Wi-Fi varies, using
+    \topic{/metrics/*/latency_ms}.
+  \item \textbf{Fix what made the simulated drone crash.}
+    \begin{itemize}[nosep]
+      \item Measure the safety distances from the propeller tips instead of the LiDAR.
+      \item Keep the height steady while braking.
+      \item Add an automatic test that replays the office exploration and fails if
+        there is any fall. Our log analysis can already find them.
+      \item Repeat the analysis with GPS turned off in PX4, using SLAM or optical flow
+        for position instead.
+    \end{itemize}
+  \item \textbf{SLAM on the real drone.} Run SLAM~Toolbox on the real scans to get a
+    proper map (\code{map}$\rightarrow$\code{odom}) that corrects itself when the drone
+    comes back to a known place. Then send that position back to the autopilot's filter
+    (MAVLink \code{VISION_POSITION_ESTIMATE} or \code{ODOMETRY}). This way the
+    autopilot's own position would stop drifting too, not just the planner's.
+  \item \textbf{Move the LiDAR safety filter} out of the simulation and into the Pi, so
+    it keeps working even when the Wi-Fi is bad.
+  \item \textbf{Do everything on the drone}, as in the planned design: a stereo camera
+    with visual-inertial tracking (ORB-SLAM3 or VINS-Fusion) on a Raspberry Pi~5, and
+    PX4 on the Kakute H7. The current link would then only carry flight data for
+    watching. We will need to check that the power use stays within \SI{15}{\watt}.
+  \item \textbf{Object detection on small computers.} Time YOLO alone, and SAM with
+    smaller images, on the Pi~5 or an add-on AI chip, and add the detected objects to
+    the obstacle map as an extra layer.
+  \item \textbf{Giving commands in plain language} (objective 11). A first try exists
+    in \code{scripts/context_learning.py}: a large language model (LLM) matches what
+    the user says to an object in a JSON list. It still needs to be connected to the
+    map of detected objects, and every goal the LLM gives must be checked against the
+    obstacle map before the drone moves.
+  \item \textbf{Testing in bad conditions}: darkness, smoke, glare, a covered camera
+    and an overloaded IMU (objectives 3 and 5).
+  \item \textbf{Finish the open-hardware release} by publishing a saved version with a
+    DOI.
+\end{enumerate}
+
+\begin{table}[H]
+\centering\small
+\caption{Project timeline and status (nine weeks in total).}
+\label{tab:timeline}
+\begin{tabularx}{\textwidth}{l p{2.2cm} L}
+\toprule
+\textbf{Phase} & \textbf{Weeks} & \textbf{Scope (milestone)} \\
+\midrule
+0 Concept & done & Problem statement, 15-solution survey, scoring, design choice, BOM \\
+1 Hardware & 1--2 & Procure target parts, PX4 on Kakute H7, test rig, ELRS and failsafes (manual flight) \\
+2 Sensing & 2--3 & Stereo calibration, rectified images $\ge$\SI{30}{\hertz}, depth, IMU-only baseline \\
+3 Estimation \& SLAM & 4--5 & VIO, EKF/factor-graph fusion, loop closure, KPI measurement (bounded drift) \\
+4 Planning & 6 & Costmaps from depth, Nav2 tuning, static/dynamic avoidance \\
+5 Language & 7 & LLM goal grounding with costmap validation (``go to the window'') \\
+6 Full system & 8--9 & End-to-end GPS-free mission, degraded-condition tests, KPI sign-off \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\noindent For phases 1--4 we will keep working on the prototype and the simulation
+described here. We expect the link, safety, planning and object detection parts to
+move to the onboard design with only small changes. That was the whole reason we built
+them this way.

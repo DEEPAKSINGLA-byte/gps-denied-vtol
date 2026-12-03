@@ -1,0 +1,49 @@
+%% ---------------------------------------------------------------------
+\section*{Specifications table}
+\addcontentsline{toc}{section}{Specifications table}
+
+\vspace{-1mm}
+\begingroup
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.1}
+\begin{tabularx}{\textwidth}{p{0.22\textwidth} L}
+\toprule
+Hardware name & GPS-Denied Autonomous UAV Navigation Stack (\code{gps-denied-vtol}) \\
+Subject area & Engineering and material science; Robotics; Aerospace (unmanned aerial systems) \\
+Hardware type & Field measurements and sensors; Robotics and automation; Electrical engineering and computer science \\
+Closest commercial analog & No single equivalent exists; the ModalAI VOXL~2 (onboard VIO), Holybro PX4 Vision kit and Intel RealSense T265 tracking camera (discontinued) cover parts of it \\
+Open-source licence & MIT License for the software, and CERN-OHL-P v2 for the hardware documentation \\
+Cost of hardware & \INR{45{,}678.66} for the target design (\cref{tab:bom-target}) and \INR{52{,}714} spent on the prototype (\cref{tab:bom-spend}), in addition to the autopilot, LiDAR, camera, battery and RC transmitter taken from the laboratory stock \\
+Source file repository & \url{https://github.com/DEEPAKSINGLA-byte/gps-denied-vtol}; an archived release with a DOI would be created upon acceptance \\
+\bottomrule
+\end{tabularx}\par
+\endgroup
+
+\begin{table}[H]
+\centering
+\small
+\caption{The key technical parameters of the current prototype as it is built and configured, where each value is either a configuration limit or a measured quantity, as indicated.}
+\label{tab:keyparams}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\textwidth}{p{0.36\textwidth} L}
+\toprule
+\textbf{Parameter} & \textbf{Value (source)} \\
+\midrule
+Flight controller / firmware & Holybro Pixhawk~6C running ArduPilot (ArduCopter), linked to the companion through MAVLink over USB at 115\,200 baud \\
+Airframe / propulsion & F450 quadrotor frame with A2212 \SI{1000}{KV} motors, \SI{30}{\ampere} ESCs and 1045 propellers, powered by a 3S \SI{2200}{\milli\ampere\hour} LiPo \\
+Companion computer & Raspberry Pi~5 (4\,GB) with Linux and Python~3, while ROS is not installed on the vehicle \\
+Ground computer & Laptop running Ubuntu 22.04 and ROS~2 Humble, with an NVIDIA RTX~4050 Laptop GPU \\
+Exteroceptive sensors & YDLIDAR G2 2D LiDAR, of which only the ranges of \SIrange{0.12}{16}{\metre} are accepted, in 1\textdegree{} bins; downward optical flow and rangefinder read through the autopilot; USB~2.0 UVC camera giving 640$\times$480 MJPEG \\
+Telemetry to ground & Event-driven JSON over UDP at up to \SI{30}{\hertz}, with at most \SI{1400}{B} in a datagram \\
+LiDAR to ground & Binary datagrams over UDP, \SI{1094}{B} for each revolution, which arrive at about \SI{7}{\hertz} on \code{/scan} (documented) \\
+Video to ground & JPEG frames ($q{=}70$) over TCP, where \SI{20}{fps} is requested, but only about \SI{15}{\hertz} reaches \code{/camera/image_raw}, as the camera limits it (documented) \\
+Command uplink & \code{SET_POSITION_TARGET_LOCAL_NED} (velocity and yaw rate), which the Pi builds from the JSON received over UDP \\
+Command safety envelope & Forwarded only when the vehicle is armed \emph{and} in \code{GUIDED}, with $|v_{xy}| \le \SI{0.5}{\metre\per\second}$ and a stop after \SI{0.5}{\second} without a fresh command; the software never arms the vehicle by itself \\
+Planner / controller & Nav2, with the NavFn global planner at \SI{5}{\hertz} and the DWB controller in holonomic mode at \SI{10}{\hertz} \\
+Costmaps & Rolling windows of \SI{0.05}{\metre} cells, $8\times8$\,m for the local and $20\times20$\,m for the global costmap, with a robot radius of \SI{0.25}{\metre} and an inflation of \SI{0.40}{\metre} \\
+Perception & YOLOv8n-seg, whose boxes prompt SAM~2.1-tiny to refine the masks; \SI{31.6}{\milli\second} per frame is measured with SAM at \SI{768}{px} (\cref{sec:val-seg}) \\
+Simulation & PX4 SITL in Gazebo Harmonic, with an x500 carrying a 2D LiDAR, flown in the Baylands park and in a generated 24$\times$16\,m office world \\
+\bottomrule
+\end{tabularx}
+\end{table}

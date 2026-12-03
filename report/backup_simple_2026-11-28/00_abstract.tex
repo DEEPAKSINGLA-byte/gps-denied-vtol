@@ -1,0 +1,12 @@
+%% Abstract text only; layout is set by \hxmaketitle in main.tex
+We know that drones usually depend on GPS, and without it their position guess drifts
+away very fast. In this project we tried to fly a normal Pixhawk drone without GPS
+using cheap parts and free software. We put a Raspberry Pi on the drone that sends
+flight data, LiDAR scans and camera video over Wi-Fi to our laptop. On the laptop we
+run ROS~2 and Nav2 to plan a safe path, we use YOLOv8 with SAM~2.1 to find objects, and
+we send speed commands back to the drone. For safety we made the drone move only in
+\code{GUIDED} mode, at most \SI{0.5}{\metre\per\second}, and stop if our commands stop
+coming. We tested it on the bench, in 26 simulated flights and on the real drone, and
+we flew it on a square path between trees. In a \SI{7}{\minute} hover without GPS we
+saw it drift \SI{1.6}{\metre}. This is still far from our \SI{5}{\centi\metre} goal,
+so we still have a lot to improve.

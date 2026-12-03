@@ -1,0 +1,303 @@
+%% ---------------------------------------------------------------------
+\section{Hardware description and system architecture}
+\label{sec:arch}
+
+\subsection{Overview}
+
+The system is divided into an airborne segment and a ground segment, which are
+connected through an ordinary Wi-Fi link (cf.\ \cref{fig:system}). Out of the two
+computers on the vehicle, only the flight controller is responsible for the flight, as
+it stabilises the attitude and drives the motors. The Raspberry Pi mainly acts as a
+relay, which reads the autopilot over MAVLink, the LiDAR through a USB-to-serial
+adapter and the camera over USB, and forwards the velocity commands back to the
+autopilot. The state estimation, mapping, planning, perception, visualisation and
+health monitoring are performed on a laptop with an NVIDIA GPU running ROS~2 Humble.
+
+This division is based on three considerations. Firstly, the stabilisation should
+never depend on the radio link, such that the autopilot continues to hold the attitude
+and its own failsafes take over when the Wi-Fi drops. Secondly, the segmentation
+requires about \SI{30}{\milli\second} per frame even on a laptop GPU
+(\cref{sec:val-seg}), which is far beyond the capability of a Raspberry Pi.
+Lastly, keeping the computation on the ground allows every signal to be inspected in
+RViz or PlotJuggler during the development, without adding any mass or power
+consumption to the vehicle.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[x=1cm, y=1cm]
+  % ---------------- airborne segment
+  \node[ext, minimum width=20mm] (rc)  at (0.2, 1.0) {RC receiver\\(pilot)};
+  \node[ext, minimum width=20mm] (esc) at (0.2,-1.0) {ESCs\\+ motors};
+  \node[hw, minimum width=33mm] (imu)  at (3.7, 1.35) {IMU, baro, compass (FMU)};
+  \node[hw, minimum width=36mm] (fc)   at (3.7, 0.0) {Flight controller\\Pixhawk 6C, ArduPilot EKF3};
+  \node[hw, minimum width=33mm] (flow) at (3.7,-1.35) {Optical flow + rangefinder};
+  \node[hw, minimum width=28mm, minimum height=24mm] (pi) at (8.4, 0.0)
+       {\textbf{Raspberry Pi}\\companion\\[2pt]\scriptsize\code{start_streams.py}};
+  \node[hw, minimum width=26mm] (lidar) at (12.2, 0.75) {YDLIDAR G2\\2D LiDAR};
+  \node[hw, minimum width=26mm] (cam)   at (12.2,-0.75) {USB camera\\UVC, MJPEG};
+  \draw[arr] (imu) -- (fc);
+  \draw[arr] (flow) -- (fc);
+  \draw[arr] (rc) -- (fc.west |- rc);
+  \draw[arr] (fc.west |- esc) -- (esc);
+  \draw[darr] (fc) -- node[lbl,above]{USB} node[lbl,below,yshift=-1pt]{MAVLink} (pi);
+  \draw[arr] (lidar) -- node[lbl,above]{USB} (pi.east |- lidar);
+  \draw[arr] (cam) -- node[lbl,below]{USB} (pi.east |- cam);
+  \begin{scope}[on background layer]
+    \node[grp, fit=(rc)(esc)(imu)(flow)(pi)(lidar)(cam)] (air) {};
+  \end{scope}
+  \node[font=\footnotesize\bfseries, anchor=south west] at (air.north west) {Airborne segment};
+
+  % ---------------- radio link
+  \node[draw=blk1!70!black, fill=blk1!6, minimum width=15.0cm, minimum height=5mm,
+        font=\footnotesize\itshape] (wifi) at (6.45,-3.0) {Wi-Fi 802.11 link (direct, e.g.\ laptop 5\,GHz hotspot)};
+  \draw[darr] (pi.south) -- (pi.south |- wifi.north);
+
+  % ---------------- ground segment
+  \def\ry{-4.55}
+  \node[sw, font=\scriptsize, minimum width=30mm] (cb) at (0.75,\ry)  {\code{mavlink_cmd_bridge}};
+  \node[sw, font=\scriptsize, minimum width=30mm] (lr) at (4.55,\ry)  {\code{lidar_udp_receiver}};
+  \node[sw, font=\scriptsize, minimum width=30mm] (br) at (8.35,\ry)  {\code{mavlink_to_ros2_bridge}};
+  \node[sw, font=\scriptsize, minimum width=30mm] (cr) at (12.15,\ry) {\code{camera_tcp_receiver}};
+  \draw[arr, blk2!90!black] (cb.north) -- node[lbl,right]{UDP 14553} (cb.north |- wifi.south);
+  \draw[arr, blk1] (lr.north |- wifi.south) -- node[lbl,right]{UDP 14552} (lr.north);
+  \draw[arr, blk1] (br.north |- wifi.south) -- node[lbl,right]{UDP 14551} (br.north);
+  \draw[arr, blk1] (cr.north |- wifi.south) -- node[lbl,right]{TCP 5000} (cr.north);
+
+  \node[sw, minimum width=40mm, minimum height=11mm] (nav) at (6.45,-6.35)
+       {\textbf{Nav2}: rolling costmaps,\\NavFn planner, DWB controller};
+  \node[sw, minimum width=28mm, minimum height=11mm] (seg) at (12.15,-6.35)
+       {YOLOv8 + SAM~2.1\\(GPU)};
+  \draw[arr] (lr.south) -- node[lbl,left]{\topic{/scan}} (lr.south |- nav.north);
+  \draw[arr] (br.south) -- node[lbl,right]{\topic{/odom}, TF} (br.south |- nav.north);
+  \draw[arr] (cr) -- node[lbl,right]{\topic{/camera/image_raw}} (seg);
+  \draw[arr, blk2!90!black] (nav.west) -| node[lbl,pos=0.3,below]{\topic{/cmd_vel}} (cb.south);
+  \node[sw, minimum width=150mm, fill=softgray, draw=black!40] (mon) at (6.45,-7.75)
+       {\code{metrics_monitor} (\topic{/metrics/*}, \topic{/diagnostics}) \quad
+        \code{scan_to_3d} (\topic{/map_3d}) \quad RViz};
+  \begin{scope}[on background layer]
+    \node[grp, fit=(cb)(lr)(br)(cr)(nav)(seg)(mon)] (gnd) {};
+  \end{scope}
+  \node[font=\footnotesize\bfseries, anchor=north west] at (gnd.south west)
+       {Ground segment: laptop, Ubuntu 22.04, ROS~2 Humble};
+\end{tikzpicture}
+\caption{System architecture of the implemented prototype. Blue: hardware; green:
+ground software nodes; orange: actuators and pilot input. Sensor data travel to the
+ground along the blue links; velocity commands return along the orange one. The inner
+attitude loop and the failsafes remain on the autopilot, and the vehicle therefore stays
+stabilised even if the Wi-Fi is lost.}
+\label{fig:system}
+\end{figure}
+
+\subsection{Airborne hardware}
+
+The assembled prototype is shown in \cref{fig:hwphoto}.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.9\textwidth]{hardware_pic.png}
+\caption{The assembled prototype quadcopter. On top of the frame is the 2D LiDAR; the
+camera and the downward optical-flow sensor are mounted on the front arm. The centre
+stack holds the Raspberry Pi companion and the Pixhawk~6C flight controller, and the RC
+receiver and ESCs are fixed to the frame. Propeller guards are fitted for flights
+indoors or close to obstacles.}
+\label{fig:hwphoto}
+\end{figure}
+
+\paragraph{Flight controller} The autopilot is a Holybro Pixhawk~6C running ArduPilot
+(ArduCopter), which performs the attitude control, runs the EKF3 state estimator, mixes
+the motor outputs, decodes the RC input and handles the failsafes. It is connected to
+the Pi over USB; however, the serial port \code{/dev/serial0} can also be used,
+provided its baud rate matches \code{SERIALx_BAUD}. Since the Linux device names are
+not stable across reboots, the udev rules in \code{raspberry_pi/99-pixhawk.rules}
+match the common Pixhawk, Holybro, CubePilot and STM32 boards by their USB identifiers
+and expose them as \code{/dev/pixhawk}. The software can also detect a PX4 board and
+decode its modes, though the command path that was flown is written for the
+\code{GUIDED} mode of ArduPilot.
+
+\paragraph{Optical flow and rangefinder} An MTF-01 module is mounted facing downward
+and connected to the autopilot. It measures the apparent motion of the ground texture
+along with the height above the ground, and its readings reach the Pi as MAVLink
+\code{OPTICAL_FLOW} and \code{DISTANCE_SENSOR} messages. The flow is converted into a
+metric velocity on the Pi using \cref{eq:flow-ap}, and this rangefinder is given the
+highest priority on the laptop while selecting the altitude source
+(\cref{sec:design-odom}).
+
+\paragraph{2D LiDAR} The YDLIDAR G2 is connected through its own USB-to-serial adapter
+at 115\,200 baud. A parser is written on the Pi for its packet format (header
+\code{0xAA55}, start and end angles, and three bytes per sample), where each sample is
+binned into one of the 360 one-degree cells and only the ranges between
+\SIrange{0.12}{16}{\metre} are accepted. It is to be noted that the adapter buffers the
+incoming bytes for up to \SI{16}{\milli\second} by default, which directly adds to the
+latency, so the streamer enables its low-latency mode. The measured revolution rate is
+6.4 per second. The mounting offset is taken as
+$\,^{b}\mathbf{T}_{l}=(0,0,\SI{-0.15}{\metre})$ with no rotation, which is only an
+estimate and has to be measured on any new build (\cref{sec:build-calib}).
+
+\paragraph{Camera} The camera is a generic USB~2.0 UVC device (Arkmicro
+\code{18ec:3399}), and the udev rules also map the Logitech, ELP and OpenMV cameras to
+\code{/dev/camera}. It is configured for MJPEG at 640$\times$480, since the
+uncompressed frames at this resolution saturate the USB~2.0 bus, which results in a
+sharp drop in the frame rate. The camera is assumed to face forward at
+$\,^{b}\mathbf{T}_{c}=(\SI{0.10}{\metre},0,\SI{0.05}{\metre})$, which is again an
+estimated offset.
+
+\paragraph{Companion computer} The companion computer is a Raspberry Pi~5 with 4\,GB
+of RAM, whose software is deliberately kept minimal, with only Linux, Python~3 and the
+libraries \code{pymavlink}, \code{pyserial}, OpenCV and NumPy. ROS is not installed on
+the vehicle, which reduces the effort for the setup and maintenance. An installation
+script adds the udev rules, grants the serial-port access, and installs \code{chrony}
+for time synchronisation and \code{iw} for the Wi-Fi configuration. It also allows exactly two commands, \code{iw ... power_save off} and \code{chronyc}, to run with root
+privileges without a password, as these are the only operations that require them.
+
+\paragraph{RC link} The receiver (a RadioMaster RP1 V2 running ExpressLRS) is wired
+directly to the autopilot, bypassing the Pi altogether. So, irrespective of the state of the software, the pilot can always switch out of the \code{GUIDED} mode and
+take over manually.
+
+\paragraph{Airframe and propulsion} The airframe is built with standard components: an F450 kit (\SI{450}{\milli\metre} diagonal, glass-fibre plates and nylon arms)
+fitted with propeller guards (\cref{fig:hwphoto}), four A2212 \SI{1000}{KV}
+brushless motors with \SI{30}{\ampere} SimonK ESCs and 1045 propellers, and a 3S
+\SI{2200}{\milli\ampere\hour} LiPo, which supplies the vehicle through the power module
+of the autopilot.
+
+\subsection{Electrical interconnection}
+
+The complete wiring is shown in \cref{fig:wiring}. Since every peripheral is connected
+to the Pi over USB, no custom adapters or hand-made harnesses are required, and the
+off-the-shelf cables are sufficient. The battery supplies the ESCs directly and the
+autopilot through the power module, whereas the Pi is powered from a separate
+\SI{5}{\volt} regulator.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[x=1cm, y=1cm, font=\footnotesize,
+    box/.style={draw, thick, align=center, rounded corners=1pt},
+    pwr/.style={very thick, red!70!black},
+    usb/.style={thick, blk1!80!black},
+    sig/.style={thick}]
+  \node[box, fill=blk2!8, minimum width=18mm, minimum height=36mm] (bat) at (0,-0.2) {3S LiPo\\2200\,mAh};
+  \node[box, fill=softgray, minimum width=22mm, minimum height=10mm] (pm)  at (3.4, 1.2) {Power module\\(V/I sense)};
+  \node[box, fill=softgray, minimum width=22mm, minimum height=10mm] (bec) at (3.4,-1.6) {5\,V regulator\\($\ge$\SI{3}{\ampere})};
+  \node[box, fill=blk2!8, minimum width=22mm, minimum height=9mm]  (esc) at (3.4, 3.4) {4$\times$ 30\,A ESC\\+ A2212 motors};
+  \node[box, fill=blk1!8, minimum width=36mm, minimum height=24mm] (fmu) at (8.0, 1.6)
+       {\textbf{Pixhawk 6C}\\[2pt]POWER, USB\\RC IN, MAIN OUT 1--4\\I\textsuperscript{2}C / UART};
+  \node[box, fill=blk1!8, minimum width=36mm, minimum height=18mm] (pi) at (8.0,-2.0)
+       {\textbf{Raspberry Pi}\\[2pt]5\,V input\\USB-A ports, Wi-Fi};
+  \node[box, fill=softgray, minimum width=24mm] (rx)    at (13.0, 2.4) {RC receiver};
+  \node[box, fill=softgray, minimum width=24mm] (flow)  at (13.0, 0.9) {Flow / range\\module};
+  \node[box, fill=softgray, minimum width=24mm] (lidar) at (13.0,-1.4) {YDLIDAR G2\\(USB adapter)};
+  \node[box, fill=softgray, minimum width=24mm] (cam)   at (13.0,-2.7) {USB camera};
+
+  \draw[pwr] (bat.east |- pm) -- node[above,font=\scriptsize]{V\textsubscript{bat}} (pm.west);
+  \draw[pwr] (bat.east |- bec) -- node[above,font=\scriptsize]{V\textsubscript{bat}} (bec.west);
+  \draw[pwr] (pm.north) -- node[right,font=\scriptsize]{V\textsubscript{bat}} (esc.south);
+  \draw[pwr, thick] (pm.east) -- node[above,font=\scriptsize]{5\,V + sense} (fmu.west |- pm.east);
+  \draw[pwr, thick] (bec.east) -- node[above,font=\scriptsize]{5\,V} (pi.west |- bec.east);
+  \draw[sig] (fmu.north) |- node[pos=0.75,above,font=\scriptsize]{PWM / DShot} (esc.east);
+  \draw[sig] (rx.west) -- node[above,font=\scriptsize]{RC} (fmu.east |- rx.west);
+  \draw[sig] (flow.west) -- node[below,font=\scriptsize]{I\textsuperscript{2}C/UART} (fmu.east |- flow.west);
+  \draw[usb] (fmu.south) -- node[right,font=\scriptsize,align=left]{USB (MAVLink)} (pi.north);
+  \draw[usb] (lidar.west) -- node[above,font=\scriptsize]{USB} (pi.east |- lidar.west);
+  \draw[usb] (cam.west) -- node[above,font=\scriptsize]{USB} (pi.east |- cam.west);
+
+  \node[anchor=west, font=\scriptsize] at (-0.9,-3.6)
+    {\textcolor{red!70!black}{\rule[0.5ex]{6mm}{1.4pt}}~power\qquad
+     \textcolor{blk1!80!black}{\rule[0.5ex]{6mm}{1pt}}~USB data\qquad
+     \rule[0.5ex]{6mm}{0.8pt}~signal};
+\end{tikzpicture}
+\caption{Connector-level interconnection schematic of the prototype. With USB
+peripherals attached, the Raspberry Pi should be fed from a regulator rated at
+\SI{3}{\ampere} or more; the autopilot's servo rail is not a suitable supply.}
+\label{fig:wiring}
+\end{figure}
+
+\subsection{Network interface}
+
+Each data stream uses a dedicated port, as listed in \cref{tab:ports}. Since a port can
+be bound by only one process on the laptop, the standalone non-ROS tools can be used
+\emph{instead of} the ROS bridges, but not along with them.
+
+\begin{table}[H]
+\centering\small
+\caption{Pi--laptop interface.}
+\label{tab:ports}
+\begin{tabularx}{\textwidth}{l l l >{\raggedright\arraybackslash}p{3.3cm} L}
+\toprule
+\textbf{Stream} & \textbf{Dir.} & \textbf{Transport} & \textbf{Encoding / QoS} & \textbf{Endpoints $\rightarrow$ ROS topic} \\
+\midrule
+Telemetry & Pi$\rightarrow$L & UDP 14551 & JSON $\le$\SI{1400}{B}, DSCP CS6 & \code{telemetry_streamer.py} $\rightarrow$ \code{mavlink_to_ros2_bridge} $\rightarrow$ \topic{/odom}, TF \\
+Raw MAVLink & Pi$\rightarrow$L & UDP 14550 & MAVLink v2 & monitoring only (e.g.\ QGroundControl) \\
+LiDAR & Pi$\rightarrow$L & UDP 14552 & binary \SI{1094}{B}, DSCP CS6 & \code{lidar_udp_streamer.py} $\rightarrow$ \code{lidar_udp_receiver} $\rightarrow$ \topic{/scan} \\
+Camera & Pi$\rightarrow$L & TCP 5000 & JPEG + JSON header, DSCP AF41 & \code{camera_streamer.py} $\rightarrow$ \code{camera_tcp_receiver} $\rightarrow$ \topic{/camera/image_raw} \\
+Velocity & L$\rightarrow$Pi & UDP 14553 & JSON, DSCP CS6 & \code{mavlink_cmd_bridge} $\rightarrow$ \code{mavlink_cmd_listener.py} \\
+Mode/arm & L$\rightarrow$Pi & UDP 14552 & JSON & \code{mavlink_cmd_bridge} $\rightarrow$ \code{telemetry_streamer.py} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Software architecture}
+
+\paragraph{Onboard processes} A single supervisor, \code{start_streams.py}, launches
+the telemetry, LiDAR and camera streamers on the Pi, monitors them and restarts any
+process that exits, with an increasing back-off between the restarts. With the
+\code{--nav-cmds} flag, the velocity-command listener is also enabled. This listener
+had to be placed \emph{inside} the telemetry process instead of running it separately,
+since the serial port of the autopilot can be opened by only one process, and it is
+already held by the telemetry streamer. During the start-up, the supervisor disables
+the Wi-Fi power saving on the interface towards the laptop, re-checks it every
+\SI{30}{\second}, and configures \code{chrony} to use the laptop as the time source.
+Both the settings are restored on exit.
+
+\paragraph{Ground packages} The ROS~2 packages are summarised in \cref{tab:packages}.
+In normal operation, a single launch file, \code{navigation_real.launch.py}, brings up
+the bridges, the static sensor transforms, Nav2, the segmentation node, the 3D mapper,
+the health monitor and RViz.
+
+\begin{table}[H]
+\centering\small
+\caption{ROS~2 workspace packages.}
+\label{tab:packages}
+\begin{tabularx}{\textwidth}{l L}
+\toprule
+\textbf{Package} & \textbf{Role} \\
+\midrule
+\code{gps_denied_bridge} & Pi$\leftrightarrow$ROS bridge: telemetry$\rightarrow$\topic{/odom}+TF, LiDAR$\rightarrow$\topic{/scan}, camera, \topic{/cmd_vel}$\rightarrow$Pi, health metrics, 3D voxel mapping \\
+\code{x500_navigation} & Nav2 parameter sets (real, office, Baylands), SLAM configs, launch files, RViz layouts, multirotor behaviour tree, office world generator \\
+\code{quadcopter_perception} & Hybrid YOLO + SAM segmentation node and ROS-independent core, unit tests \\
+\code{x500_px4_bridge} & Simulation: Nav2 $\rightarrow$ PX4 OFFBOARD bridge with LiDAR safety filter; Gazebo Harmonic transport bridge; TF broadcaster \\
+\code{quadcopter_bringup} & Simulation bring-up and keyboard/GUI teleoperation \\
+\code{quadcopter_localization}, \code{quadcopter_mapping} & Early work (VO$\rightarrow$PX4 parameters, frame utilities; mapping stub) \\
+\code{m-explore-ros2}, \code{px4_msgs} & Third-party: frontier exploration \cite{hoerner2016mapmerge}, PX4 message definitions \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Coordinate frames}
+\label{sec:frames}
+
+ROS uses East--North--Up (ENU) for the world frame and Forward--Left--Up (FLU) for
+the body frame \cite{rep103,rep105}, whereas ArduPilot and PX4 use North--East--Down
+(NED) and Forward--Right--Down (FRD) for the world and body frames respectively. A
+sign error between these conventions can easily make the vehicle move in a wrong
+direction. Hence, all the conversions are performed at a single place, i.e., the
+telemetry bridge, and no other node handles the NED quantities (cf.\ \cref{fig:tf}).
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=4mm and 9mm, font=\footnotesize]
+  \node[blk, fill=softgray] (map) {\code{map}};
+  \node[blk, fill=softgray, right=13mm of map] (odom) {\code{odom}};
+  \node[blk, fill=blk1!10, right=of odom] (base) {\code{base_link}};
+  \node[blk, fill=blk3!10, above right=1mm and 9mm of base] (laser) {\code{laser_frame}};
+  \node[blk, fill=blk3!10, below right=1mm and 9mm of base] (cam) {\code{camera_frame}};
+  \draw[arr, dashed] (map) -- node[lbl,above]{SLAM} (odom);
+  \draw[arr] (odom) -- node[lbl,above]{bridge} (base);
+  \draw[arr] (base) -- node[lbl,above,sloped]{static} (laser);
+  \draw[arr] (base) -- node[lbl,below,sloped]{static} (cam);
+\end{tikzpicture}
+\caption{Transform tree on the real vehicle. \code{odom}$\rightarrow$\code{base_link}
+comes from \code{mavlink_to_ros2_bridge}; the sensor mounts are static transforms.
+Nav2 works in \code{odom}, with rolling costmaps and no global map. In simulation,
+SLAM~Toolbox supplies \code{map}$\rightarrow$\code{odom}, and a \code{base_footprint}
+frame is added for 2D planning.}
+\label{fig:tf}
+\end{figure}

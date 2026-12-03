@@ -1,0 +1,566 @@
+%% ---------------------------------------------------------------------
+\section{Design methodology and technical justification}
+\label{sec:design}
+
+\subsection{Trade study of GPS-denied navigation modalities}
+\label{sec:design-trade}
+
+Before any sensors were chosen, we compared fifteen GNSS-free navigation modalities
+(\cref{tab:solutions}) on drift as a percentage of the distance travelled, power, mass,
+update rate, range and cost in rupees. The numbers were collected from the literature
+and from vendor data for screening only, and none of them was measured by us.
+\Cref{fig:trade} plots the main quantities together, and more views of the same data
+can be found in \cref{app:trade}.
+
+\begin{table}[H]
+\centering\scriptsize
+\caption{Screening data for the 15 modalities (mid-range values).}
+\label{tab:solutions}
+\renewcommand{\arraystretch}{1.1}
+\begin{tabularx}{\textwidth}{r L r r r r r}
+\toprule
+\# & \textbf{Modality} & \textbf{Drift (\%)} & \textbf{Power (W)} & \textbf{Mass (g)} & \textbf{Rate (Hz)} & \textbf{Cost (kINR)} \\
+\midrule
+1 & 2D LiDAR + optical flow & 1.4 & 7.0 & 150 & 75 & 12.5 \\
+2 & Stereo camera V-SLAM (Pi~5) & 0.3 & 10.5 & 85 & 40 & 18.0 \\
+3 & 2D LiDAR + monocular RGB & 1.5 & 8.0 & 140 & 35 & 15.5 \\
+4 & Event camera odometry & 1.4 & 5.5 & 42.5 & 750 & 45.0 \\
+5 & Visual SLAM & 0.3 & 17.5 & 85 & 40 & 12.0 \\
+6 & Ultrasonic array & 2.5 & 1.25 & 27.5 & 30 & 16.5 \\
+7 & Optical flow + rangefinder & 3.5 & 2.0 & 25 & 75 & 7.75 \\
+8 & ArUco / fiducial tags & abs.\ $\pm$2\,cm & 2.0 & 20 & 20 & 5.0 \\
+9 & Three RGB cameras (Pi~5) & 0.65 & 13.0 & 105 & 22.5 & 14.0 \\
+10 & Depth camera (Pi~5) & 1.0 & 10.0 & 70 & 22.5 & 26.0 \\
+11 & 3D LiDAR SLAM (Pi~5) & 0.125 & 22.5 & 375 & 15 & 425 \\
+12 & FMCW mmWave radar & 2.0 & 7.0 & 120 & 35 & 77.5 \\
+13 & UWB beacons & abs.\ $\pm$2\,cm & 2.0 & 20 & 75 & 30.0 \\
+14 & Magnetic anomaly (MAGNAV) & 0.6 & 3.5 & 70 & 20 & 40.0 \\
+15 & Terrain matching (TERCOM) & 0.45 & 10.0 & 225 & 12.5 & 235 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\begin{subfigure}[t]{0.49\textwidth}
+  \includegraphics[width=\linewidth]{1_swap_tradeoff.png}
+  \caption{SWaP trade-off (bubble size = drift).}
+\end{subfigure}\hfill
+\begin{subfigure}[t]{0.49\textwidth}
+  \includegraphics[width=\linewidth]{2_drift_rate_comparison.png}
+  \caption{Drift rate ranking.}
+\end{subfigure}
+
+\vspace{2mm}
+\begin{subfigure}[t]{0.49\textwidth}
+  \includegraphics[width=\linewidth]{4_robustness_heatmap.png}
+  \caption{Environmental robustness (1 = fails, 5 = unaffected).}
+\end{subfigure}\hfill
+\begin{subfigure}[t]{0.49\textwidth}
+  \includegraphics[width=\linewidth]{12_mcda_scenarios.png}
+  \caption{Top-3 weighted scores per mission.}
+\end{subfigure}
+\caption{Concept-phase trade study. Values are screening estimates, not measurements.}
+\label{fig:trade}
+\end{figure}
+
+
+The first thing that \cref{tab:solutions} makes clear is that low drift does not come
+cheap. The modalities with the least drift are either expensive, as in the case of 3D
+LiDAR SLAM at about \INR{4.25} lakh or of terrain matching, or they depend on
+infrastructure put in place beforehand, as UWB beacons and fiducial markers do.
+
+\paragraph{Environmental robustness} Next, each modality was given a rating between 1
+(fails) and 5 (unaffected) for darkness, smoke or dust, glare, RF jamming and unknown
+surroundings (\cref{fig:trade}c). Cameras suffer in the dark and in smoke, and beacons
+are useless once jammed, or if they were never installed in the first place. Of the
+options that need no infrastructure, LiDAR and radar are the only ones that still work
+with the lights off. Below \INR{20{,}000}, the best score (22 out of 25) went to 2D
+LiDAR with optical flow, and at any price only mmWave radar did better, with 25.
+
+\paragraph{Weighted scoring} Which modality is best depends on the mission, and so
+three mission profiles were scored separately. For a mission $m$, every criterion $j$
+receives a weight $w_{m,j}$, with $\sum_j w_{m,j}=1$, and every modality $i$ a rating
+$r_{i,j}\in[1,10]$ on that criterion. The score is then the weighted sum
+\cite{triantaphyllou2000mcdm}
+\begin{equation}
+  S_{i,m} = \sum_{j} w_{m,j}\, r_{i,j}.
+\end{equation}
+\Cref{tab:mcda} gives the weights used, together with the three best-ranked modalities
+for each mission.
+
+\begin{table}[H]
+\centering\small
+\caption{Weighted-sum ranking for three mission profiles (scores out of 10).}
+\label{tab:mcda}
+\begin{tabularx}{\textwidth}{p{2.5cm} L p{2.3cm} p{2.3cm} p{2.3cm}}
+\toprule
+\textbf{Mission} & \textbf{Weights} & \textbf{1st} & \textbf{2nd} & \textbf{3rd} \\
+\midrule
+Defence / jammed airspace & jamming 30\%, dark/smoke 25\%, SWaP 25\%, precision 20\% & mmWave radar (8.75) & 3D LiDAR SLAM (8.30) & Event camera (7.95) \\
+Underground inspection & darkness 35\%, precision 25\%, SWaP 20\%, unknown area 20\% & 3D LiDAR SLAM (9.10) & mmWave radar (8.40) & Depth camera, IR (7.80) \\
+Micro-UAV ($<$\SI{250}{\gram}) & mass 40\%, power 30\%, rate 15\%, precision 15\% & Optical flow + rangefinder (9.15) & UWB beacons (8.90) & ArUco markers (8.35) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Selection} In the end two configurations were kept, one as the target for
+the final vehicle and one as a prototype that could be built straight away. For the
+\emph{target design} we chose stereo visual SLAM on a Raspberry Pi~5 (modality~2). It
+gives sub-percent drift for under \SI{100}{\gram} and roughly \SI{10}{\watt}, it is
+passive and needs no infrastructure, and it stays within both the \INR{45.7}k budget
+and the \SI{500}{\gram} payload limit. Darkness and scenes without texture are its weak
+points, and the flow sensor and rangefinder are meant to cover for them.
+
+The \emph{current prototype} uses a 2D LiDAR, optical flow and a monocular camera
+instead (modalities 1 and 3). These sensors were already in the laboratory, and they
+also suit the job, since they work in the dark, give metric obstacle data that Nav2
+accepts directly, and leave the camera free for perception. Its expected drift is
+1.4--1.5\%. The prototype is there to develop the link, the planning and the safety
+layers, and all three will be carried over to the target design.
+
+\subsection{Allocation of functions}
+
+Where each function runs was decided by how fast it has to run and by what happens if
+it fails. The kilohertz-level loops, namely attitude and thrust control, EKF3, motor
+output, RC decoding and the failsafes, stay on the autopilot, and none of them relies
+on the Pi. The Raspberry Pi works at \SIrange{7}{30}{\hertz} and does input and output
+only. It reads the sensors, stamps every sample with the time it was captured, packs the
+data into compact datagrams, and forwards velocity commands once they have passed a
+safety check. ROS and all heavy processing were left off the Pi on purpose, partly to
+keep its timing steady and partly so that the Pi~5 still has room for the onboard
+processing planned for later. The remaining tasks, i.e.\ state estimation, costmap
+generation, planning, perception, visualisation and health monitoring, run on the
+laptop at \SIrange{1}{30}{\hertz}.
+
+\subsection{Link design for low latency}
+\label{sec:design-link}
+
+Delay on a link like ours builds up in the sensors that buffer data before sending it,
+in the queues on the Pi and on the Wi-Fi channel itself, and each of these was tackled
+separately.
+
+\paragraph{Single-datagram messages} Any datagram longer than the path MTU gets
+fragmented, and if even one fragment is lost, the whole message is discarded. With a
+per-fragment loss probability $p$, a message cut into $n$ fragments thus reaches the
+other end with probability
+\begin{equation}
+  P_{\text{deliver}} = (1-p)^{n}.
+  \label{eq:frag}
+\end{equation}
+Our first version sent each LiDAR scan as roughly \SI{4}{kB} of JSON, i.e.\
+$n{=}3$ fragments. This was replaced by the binary format of \cref{fig:packets}, whose
+length for $N$ samples is
+\begin{equation}
+  L_{\text{scan}} = \underbrace{4}_{\text{magic}} + \underbrace{8}_{t_\text{capture}} +
+  \underbrace{2}_{N} + 2N + N = 14 + 3N\ \text{bytes}.
+\end{equation}
+With $N{=}360$ a scan is \SI{1094}{B} long and fits easily in one datagram. The
+telemetry had grown as well, to \SIrange{1.6}{1.8}{kB} per message, and we brought it
+down to \SI{1400}{B} at most. The navigation fields still go into every datagram, but
+five large and slowly changing fields (\code{global_position}, \code{ekf_status},
+\code{vibration}, \code{rc_channels}, \code{statustexts}) take turns, so that each
+datagram carries only one of them. \Cref{fig:delivery} shows how much this helps, as
+computed from \cref{eq:frag}.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.5\textwidth]{packet_delivery.pdf}
+\caption{Probability that one LiDAR scan is delivered, as a function of per-fragment
+loss (\cref{eq:frag}). With 5\% loss, the single-datagram scan gets through 95\% of the
+time and the three-fragment JSON scan 86\%.}
+\label{fig:delivery}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[font=\scriptsize, x=1.1mm, y=1mm]
+  \def\h{7}
+  \draw[fill=blk1!20] (0,0)   rectangle (12,\h)  node[midway]{\texttt{'YDL1'}};
+  \draw[fill=blk1!10] (12,0)  rectangle (36,\h)  node[midway]{capture $t$ (f64)};
+  \draw[fill=blk1!20] (36,0)  rectangle (49,\h)  node[midway]{$N$ (u16)};
+  \draw[fill=blk3!15] (49,0)  rectangle (104,\h) node[midway]{$N\times$ range in mm (u16)};
+  \draw[fill=blk2!15] (104,0) rectangle (134,\h) node[midway]{$N\times$ intensity (u8)};
+  \foreach \x/\l in {0/0,12/4,36/12,49/14,104/{14+2N},134/{14+3N}} \node[below] at (\x,0) {\l};
+  \node[anchor=west] at (0,\h+3) {LiDAR datagram (UDP 14552), little-endian; byte offsets below};
+  \begin{scope}[yshift=-19mm]
+    \draw[fill=blk1!20] (0,0)  rectangle (22,\h)  node[midway, align=center]{meta length\\(u32)};
+    \draw[fill=blk1!20] (22,0) rectangle (44,\h)  node[midway, align=center]{payload length\\(u32)};
+    \draw[fill=blk1!10] (44,0) rectangle (92,\h)  node[midway, align=center]{JSON metadata: frame id,\\timestamp, shape, encoding};
+    \draw[fill=blk3!15] (92,0) rectangle (134,\h) node[midway]{JPEG payload};
+    \node[anchor=west] at (0,\h+3) {Camera frame on TCP 5000 (8-byte header, big-endian)};
+  \end{scope}
+\end{tikzpicture}
+\caption{Wire formats of the LiDAR and camera streams.}
+\label{fig:packets}
+\end{figure}
+
+\paragraph{Event-driven telemetry} The legacy \code{REQUEST_DATA_STREAM} interface of
+ArduPilot cannot go above \SI{10}{\hertz}, so a new sample might sit for up to
+\SI{100}{\milli\second} before it is sent. The Pi now asks for each of the five
+navigation messages (\code{ATTITUDE}, \code{LOCAL_POSITION_NED}, \code{OPTICAL_FLOW},
+\code{RAW_IMU}, \code{DISTANCE_SENSOR}) separately, at \SI{30}{\hertz}, using
+\code{MAV_CMD_SET_MESSAGE_INTERVAL}. It is to be noted that ArduPilot resets these
+per-message intervals every time it receives a legacy stream request. Unless the
+interval commands are sent again \emph{after} the legacy requests, they end up
+overridden without any warning. Once this is taken care of, a datagram goes out as soon
+as new navigation data comes in, after a \SI{3}{\milli\second} window that gathers a
+burst of autopilot messages into one packet. A datagram that would follow the previous
+one by less than $0.8/f_{\max}$, with $f_{\max}$ the highest allowed rate, is skipped
+instead of being delayed, for the reason given in \cref{sec:val-link}. When no new data
+arrives, a keep-alive is sent every \SI{200}{\milli\second}. \Cref{fig:flow-telemetry}
+shows the complete loop.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=4.5mm]
+  \node[term] (s) {start};
+  \node[proc, below=of s] (w) {wait for nav-message event\\(timeout = keep-alive \SI{200}{\milli\second})};
+  \node[proc, below=of w] (c) {coalesce \SI{3}{\milli\second}};
+  \node[dec, below=of c] (g) {$\Delta t \ge 0.8/f_{\max}$?};
+  \node[proc, below=of g] (p) {snapshot $\rightarrow$ drop stale ($>$\SI{1}{\second}) msgs\\$\rightarrow$ pack $\le$\SI{1400}{B} (rotate slow keys)};
+  \node[proc, below=of p] (tx) {\code{sendto()} UDP 14551, DSCP CS6};
+  \draw[arr] (s) -- (w);
+  \draw[arr] (w) -- (c);
+  \draw[arr] (c) -- (g);
+  \draw[arr] (g) -- node[lbl,right]{yes} (p);
+  \draw[arr] (p) -- (tx);
+  \draw[arr] (g.east) -- node[lbl,above]{no: skip} ++(14mm,0) |- (w.east);
+  \draw[arr] (tx.west) -- ++(-10mm,0) |- (w.west);
+\end{tikzpicture}
+\caption{Event-driven telemetry loop on the companion (\code{telemetry_streamer.py}).}
+\label{fig:flow-telemetry}
+\end{figure}
+
+\paragraph{Traffic priority and power saving} We mark the telemetry, LiDAR and command
+datagrams as DSCP CS6 and the video as AF41. Following RFC~8325 \cite{rfc8325}, these
+markings map onto the voice and video access categories of 802.11 \cite{ieee80211e},
+so that a short control message does not have to wait behind a large video frame.
+Power saving is turned off at both ends. If it is left on, the radio sleeps between
+beacons and holds any frame addressed to it, commands included, for
+\SIrange{10}{200}{\milli\second}.
+
+\paragraph{Queue-free video} Both for teleoperation and for perception, an old frame
+does more harm than a missing one, because it shows the scene as it no longer is. One
+thread does nothing but empty the capture buffer, and the driver is allowed to hold
+just one frame. Nagle's algorithm \cite{rfc896} is switched off on the socket, and
+\code{TCP_NOTSENT_LOWAT} keeps unsent data from piling up. If a new frame is ready
+while the last one is still being sent, the new one is \emph{dropped} and not queued.
+With the \code{--camera-passthrough} option the Pi goes a step further and forwards the
+camera's MJPEG data as it is, without decoding the image.
+
+\paragraph{Clock synchronisation and latency measurement} Each message carries its
+capture time $t_s$, read from the sender's clock. The receiver uses it to compute the
+raw one-way latency, and also the \emph{excess} latency over the minimum seen within a
+sliding window $W$ of \SI{10}{\second}:
+\begin{equation}
+  \ell_\text{raw}(k) = t_r(k) - t_s(k) - \delta_0, \qquad
+  \ell_\text{excess}(k) = \ell_\text{raw}(k) - \min_{j\in W}\ell_\text{raw}(j).
+  \label{eq:latency}
+\end{equation}
+Here $t_r$ is the arrival time and $\delta_0$ is an optional fixed offset
+(\code{clock_offset_s}, zero unless it is set). The raw latency has a meaning only if
+both clocks agree. To this end, \code{start_streams.py} makes the Pi follow the
+laptop's clock through \code{chrony} \cite{mills1991ntp}, and steps the clock once at
+start-up. The excess latency needs no synchronisation, since taking away the window
+minimum also takes away any constant clock offset along with the propagation time, and
+what remains is the queueing delay and the disturbances on the channel. It is this
+excess latency that the health thresholds are based on (warning at
+\SI{150}{\milli\second}, error at \SI{400}{\milli\second}). A LiDAR scan covers a full
+revolution, so its time stamp is taken at the \emph{middle} of the revolution,
+$t_s=\tfrac12(t_\text{start}+t_\text{end})$.
+
+\paragraph{Scan segmentation} On firmware v3.5 the G2 raises its start-of-scan flag
+only once in 3--4 revolutions, i.e.\ about twice a second at 6.4 revolutions per
+second. At first our scans were cut at this flag, with the result that several
+revolutions got merged into one scan that arrived at \SI{2}{\hertz} and was already
+around \SI{200}{\milli\second} old. The flag is now ignored. A new revolution begins
+instead whenever the angle wraps around, i.e.\ when
+$\theta_\text{start} + 180^\circ < \theta_\text{start,prev}$.
+
+\subsection{Odometry without GNSS}
+\label{sec:design-odom}
+
+\paragraph{Source selection} The \code{mavlink_to_ros2_bridge} node turns the telemetry
+into \topic{/odom} and the \code{odom}$\rightarrow$\code{base_link} transform. If EKF3
+is publishing \code{LOCAL_POSITION_NED}, the bridge simply passes it on, and if not, it
+integrates the optical flow by itself. Navigation messages older than \SI{1}{\second}
+are treated as missing, as otherwise a sensor that had quietly stopped would leave a
+frozen position behind in the costmap.
+
+\paragraph{Frame conversion} The NED position $(n,e,d)$ and ArduPilot's Euler angles
+$(\phi,\theta,\psi)$, whose yaw is measured clockwise from north, are converted to the
+ROS convention by
+\begin{equation}
+  (x,y,z)_\text{ENU} = (e,\,n,\,-d), \qquad
+  (\phi,\theta,\psi)_\text{ROS} = \left(\phi,\,-\theta,\,\operatorname{wrap}\!\left(\tfrac{\pi}{2}-\psi\right)\right).
+  \label{eq:ned-enu}
+\end{equation}
+
+\paragraph{Velocity from optical flow} The MAVLink specification says that
+\code{OPTICAL_FLOW.flow_comp_m_x/y} should hold a metric velocity. ArduPilot, however,
+puts body-rate-compensated angular flow rates $\omega_x,\omega_y$ in
+\si{\radian\per\second} into these fields, each of them a rotation \emph{about} its own
+axis. After we found this out, the Pi was changed to use the same relation as
+ArduPilot's EKF. At a height $h$ the body velocity is then
+\begin{equation}
+  v_{x}^{\text{FRD}} = -\,\omega_y\,h, \qquad v_{y}^{\text{FRD}} = \omega_x\,h,
+  \label{eq:flow-ap}
+\end{equation}
+with $h$ the ground distance reported in the flow message. Indoors there is no EKF
+origin, this distance reads zero, and the rangefinder value is taken in its place. In
+the case of \code{OPTICAL_FLOW_RAD} the gyroscope part has to be removed first, giving
+$v_x = (\Theta_y - \Gamma_y)h/\Delta t$ and
+$v_y = -(\Theta_x - \Gamma_x)h/\Delta t$. Samples of quality below 20/255 are
+rejected, and the sign of $v_y$ is flipped in going from FRD to FLU. The bridge then
+rotates the body velocity into the world frame with the yaw $\psi_r$ and integrates it
+as
+\begin{equation}
+  \begin{bmatrix} x \\ y \end{bmatrix}_{k+1} =
+  \begin{bmatrix} x \\ y \end{bmatrix}_{k} +
+  \begin{bmatrix} \cos\psi_r & -\sin\psi_r \\ \sin\psi_r & \cos\psi_r \end{bmatrix}
+  \begin{bmatrix} v_x \\ -v_y \end{bmatrix}^{\!\text{FRD}} \Delta t_k ,
+  \qquad 0 < \Delta t_k < \SI{1}{\second}.
+  \label{eq:flow-integrate}
+\end{equation}
+
+\paragraph{Zero-velocity update (ZUPT)} When noisy flow is integrated, the position
+wanders off even while the vehicle is sitting still. To stop this, we borrowed the
+zero-velocity update from pedestrian inertial navigation
+\cite{foxlin2005pedestrian,skog2010zupt}. The vehicle is declared stationary if, over a
+window $W$ covering the last \SI{1}{\second} (no fewer than five samples, spanning at
+least \SI{0.6}{\second}),
+\begin{equation}
+  \sigma_W\!\left(\lVert\mathbf{f}\rVert\right) < \SI{15}{\milli\gacc}
+  \quad\text{and}\quad
+  \overline{\lVert\bm{\omega}\rVert}_W < \SI{4}{\degree\per\second},
+  \label{eq:zupt}
+\end{equation}
+where $\mathbf{f}$ is the specific force and $\bm{\omega}$ the angular rate. The
+velocity is then set to zero and the position is held. The same happens if the
+telemetry is more than \SI{0.5}{\second} old, which nearly always means a Wi-Fi
+dropout. We picked the thresholds from a bench log where the resting vehicle showed
+$\sigma\approx\SI{3}{\milli\gacc}$ and about \SI{1}{\degree\per\second}. Vibration in
+hover is well above both values, so the detector is not expected to trigger in
+flight (see \cref{sec:val-zupt}).
+
+\paragraph{Altitude source} When \code{z_source} is \code{auto}, the bridge looks for an
+altitude in a fixed order and uses the first one it finds. A dedicated rangefinder
+comes first, then the flow module's ground distance if its quality is good enough, then
+the EKF altitude $-d$, and last of all the barometric altitude measured from the first
+sample after start-up. The standard atmosphere \cite{icao1993atmosphere} is used to
+convert pressure into altitude:
+\begin{equation}
+  h_\text{baro} = 44\,330\left[1-\left(\frac{p}{1013.25\,\text{hPa}}\right)^{0.190295}\right]\ \text{m}.
+  \label{eq:baro}
+\end{equation}
+
+\subsection{Planning and control}
+
+\paragraph{Costmaps} Both costmaps are rolling windows that move with the vehicle, and
+hence no prior map is needed. The local one measures $8\times8$\,m and is updated at
+\SI{5}{\hertz}, while the global one measures $20\times20$\,m and is updated at
+\SI{1}{\hertz}, both at a resolution of \SI{0.05}{\metre}. Obstacles are marked and
+cleared from \topic{/scan} between \SIrange{0.10}{8.0}{\metre}. The upper limit reflects
+how far the G2 can be trusted indoors. We use a circular footprint
+of radius \SI{0.25}{\metre}, and around obstacles the cost falls off following the
+Nav2 inflation law
+\begin{equation}
+  c(d) = 252\, e^{-\kappa\,(d - r_\text{robot})}, \qquad
+  r_\text{robot} < d \le r_\text{infl},
+  \label{eq:inflation}
+\end{equation}
+in which $d$ is the distance from the obstacle, $\kappa=3.0$ and
+$r_\text{infl}=\SI{0.40}{\metre}$.
+
+\paragraph{Local controller} DWB \cite{fox1997dwa} is used here, configured as
+holonomic and run at \SI{10}{\hertz}. It samples forward and sideways velocities on
+a 15$\times$15 grid up to $\pm\SI{0.5}{\metre\per\second}$, limits the acceleration to
+\SI{0.5}{\metre\per\second\squared}, and does not command any yaw rate. A multirotor,
+unlike a differential-drive robot, can move sideways and has no need to turn towards
+its goal. The candidate trajectories are scored by the \code{Oscillation},
+\code{BaseObstacle}, \code{PathAlign}, \code{PathDist} and \code{GoalDist} critics. As
+the goal tolerance is \SI{0.20}{\metre} in position and \SI{3.15}{\radian} in yaw, the
+final heading is effectively left free.
+
+\paragraph{Behaviour tree} Nav2's default recoveries, spinning in place and backing up,
+were meant for ground robots, and on a multirotor they are useless at best and
+dangerous at worst. In simulation, the back-up action took the vehicle into the
+\SI{90}{\degree} sector behind it that its \SI{270}{\degree} LiDAR cannot see, and
+from there into a wall. We therefore wrote \code{navigate_drone.xml}, a behaviour tree
+with a much simpler recovery sequence \cite{colledanchise2018bt} in which the costmaps
+are cleared, the vehicle hovers for \SI{3}{\second} and tries again, and the goal is
+aborted after six attempts.
+
+\paragraph{Command conversion} The output of Nav2 is a body-frame (FLU) twist
+$(v_x,v_y,v_z,\dot\psi)$, which the Pi turns into \code{SET_POSITION_TARGET_LOCAL_NED}
+using the most recent autopilot yaw $\psi$ (clockwise from north):
+\begin{equation}
+  \begin{aligned}
+  v_N &= \cos\psi\,v_x + \sin\psi\,v_y, &\quad v_E &= \sin\psi\,v_x - \cos\psi\,v_y,\\
+  v_D &= -v_z, & \dot\psi_\text{NED} &= -\dot\psi .
+  \end{aligned}
+  \label{eq:cmd}
+\end{equation}
+The \code{type_mask} of 1479 (\texttt{0b010111000111}) tells the autopilot to read only
+the velocity and yaw-rate fields and to ignore position, acceleration and absolute yaw.
+Nothing is sent before the first attitude message has come in.
+
+\subsection{Layered safety design}
+\label{sec:design-safety}
+
+We did not want safety to depend on any one program being correct. Several independent
+checks were therefore placed one behind the other (\cref{fig:safety}), and a dangerous
+command can get through only if more than one of them fails.
+\begin{enumerate}[leftmargin=*,itemsep=1pt]
+  \item \textbf{Pilot authority.} Only the pilot can arm the vehicle and take off,
+    using the RC transmitter, as the ground software has no means of arming it
+    (\code{auto_arm=false}). Velocity commands are forwarded by the Pi \emph{only}
+    while the vehicle is armed and in \code{GUIDED} mode, and switching to any other
+    mode hands control straight back to the pilot.
+  \item \textbf{Velocity limit.} The ground bridge caps the horizontal speed at
+    $\lVert(v_x,v_y)\rVert\le\SI{0.5}{\metre\per\second}$. It does so by scaling the
+    whole vector, so that the commanded direction is kept, and DWB has the same
+    limit.
+  \item \textbf{Stale-command stop.} When \topic{/cmd_vel} has been silent for more
+    than \SI{0.5}{\second}, the ground bridge sends zero velocity, and on its side the
+    Pi rejects any command older than \SI{1}{\second}. If the link goes down, the
+    odometry node continues to publish \code{/odom} at \SI{10}{\hertz} with the
+    position held, so that the rest of the stack keeps running.
+  \item \textbf{Vibration lockout} (\code{vibration_motor_halt.py}, optional, meant for
+    bench tests). If the vibration goes above \SI{35}{\metre\per\second\squared}, this
+    script overrides the RC channels, holds the throttle at \SI{40}{\percent} (PWM
+    \SI{1400}{\micro\second}) with the attitude level, and ignores the sticks. It also
+    offers an emergency motor stop.
+  \item \textbf{Autopilot failsafes.} The RC-loss and low-battery actions set in
+    ArduPilot do not involve the Pi, and they keep working even when it is not
+    running.
+\end{enumerate}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[node distance=4mm]
+  \node[term] (in) {\topic{/cmd_vel} from Nav2};
+  \node[proc, below=of in] (clamp) {ground: clamp $\lVert v_{xy}\rVert \le \SI{0.5}{\metre\per\second}$};
+  \node[dec, below=of clamp] (fresh) {age $< \SI{0.5}{\second}$?};
+  \node[proc, right=14mm of fresh] (stop) {send zero velocity};
+  \node[proc, below=of fresh] (udp) {UDP 14553 $\rightarrow$ Pi listener};
+  \node[dec, below=of udp] (armed) {armed $\wedge$ \code{GUIDED}?};
+  \node[proc, right=14mm of armed] (drop) {do not forward\\(pilot in control)};
+  \node[dec, below=of armed] (age) {cmd age $<\SI{1}{\second}$\\$\wedge$ heading known?};
+  \node[proc, below=of age] (conv) {FLU$\rightarrow$NED (\cref{eq:cmd})};
+  \node[term, below=of conv] (out) {\code{SET_POSITION_TARGET_LOCAL_NED}};
+  \draw[arr] (in) -- (clamp);
+  \draw[arr] (clamp) -- (fresh);
+  \draw[arr] (fresh) -- node[lbl,right]{yes} (udp);
+  \draw[arr] (fresh) -- node[lbl,above]{no} (stop);
+  \draw[arr] (stop) |- (udp);
+  \draw[arr] (udp) -- (armed);
+  \draw[arr] (armed) -- node[lbl,right]{yes} (age);
+  \draw[arr] (armed) -- node[lbl,above]{no} (drop);
+  \draw[arr] (age) -- node[lbl,right]{yes} (conv);
+  \draw[arr] (age.east) -| node[lbl,pos=0.25,above]{no} (drop.south);
+  \draw[arr] (conv) -- (out);
+\end{tikzpicture}
+\caption{Safety gates on the command path from Nav2 to the autopilot. The Pi checks
+the gate again for every new command, and also on a \SI{20}{\hertz} keep-alive.}
+\label{fig:safety}
+\end{figure}
+
+\paragraph{LiDAR safety filter (simulation only)} In simulation the PX4 bridge adds one
+more layer. For every LiDAR return $i$ at a range $r_i\le r_\text{reach}=\SI{0.65}{\metre}$
+and in direction $\hat{\mathbf{u}}_i$, the part of the velocity pointing towards that
+return is removed,
+\begin{equation}
+  \mathbf{v} \leftarrow \mathbf{v} - \max\!\left(0,\ \mathbf{v}\cdot\hat{\mathbf{u}}_i\right)\hat{\mathbf{u}}_i ,
+\end{equation}
+with the projection applied twice. Inside $r_\text{hard}=\SI{0.45}{\metre}$ a
+repulsive term $-\sum_i (1-r_i/r_\text{hard})\,\hat{\mathbf{u}}_i$, saturated at
+\SI{0.15}{\metre\per\second}, is added as well. The first version we wrote simply
+stopped the vehicle whenever an obstacle was near, and the vehicle kept getting stuck in
+door frames. Taking away only the inward component lets it slide along a wall or back
+out of a doorway. Since the simulated LiDAR does not see the rear \SI{90}{\degree}, the
+bridge also yaws the vehicle to face the way it is moving. During such a turn the speed
+is multiplied by $\max(0.25,\cos e_\psi)$, $e_\psi$ being the heading error, or by 0.1
+once that error is more than \SI{90}{\degree}.
+
+\subsection{Hybrid semantic perception}
+\label{sec:design-perception}
+
+YOLOv8 \cite{redmon2016yolo,jocher2023yolov8} gives class labels, confidences and boxes
+in a few milliseconds, but the masks it produces are coarse, with jagged edges. Segment
+Anything (SAM) \cite{kirillov2023sam,ravi2024sam2} is the opposite case, returning a
+clean mask for a prompt but no class. Our hybrid node therefore gives the YOLO boxes to
+SAM~2.1 as prompts, encoding the image only once for all of them, and it replaces a
+YOLO mask by the SAM mask only if the SAM mask passes four gates
+(\cref{fig:seg-flow}). These are (i) a SAM predicted-IoU score of at least 0.5,
+(ii) clipping to the YOLO box enlarged by 10\%, so that the mask cannot leak into the
+background, (iii) a coverage of at least 5\% of the box, to reject slivers, and
+(iv) agreement with the YOLO mask, where one exists, of
+$\text{IoU}(M_\text{SAM}, M_\text{YOLO}) \ge 0.3$, with
+$\text{IoU}(A,B)=|A\cap B|/|A\cup B|$. The last gate catches the cases in which SAM
+picks a different object, or only part of the right one (a shirt instead of the whole
+person).
+
+The masks are rasterised from the largest to the smallest, with ties broken by
+confidence, so that a small object in front of a big one is not hidden. YOLO runs in
+FP16 on the GPU. The older SAM~1 checkpoints, on the other hand, had to stay in FP32,
+since in half precision they returned empty masks. By default SAM works at
+\SI{768}{px}. On the vehicle feed this needed \SI{36}{\milli\second} for inference and
+\SI{46}{\milli\second} from capture to result, against \SI{50}{\milli\second} and
+\SI{60}{\milli\second} at \SI{1024}{px}, and the masks were almost identical.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=4mm and 6mm]
+  \node[term] (f) {frame (BGR)};
+  \node[proc, right=of f, minimum width=26mm] (y) {YOLOv8n-seg\\boxes, classes, masks};
+  \node[proc, right=of y, minimum width=26mm] (s) {SAM 2.1\\box prompts};
+  \node[dec, below=6mm of s] (g) {4 gates\\pass?};
+  \node[proc, left=10mm of g, minimum width=22mm] (ky) {keep YOLO\\mask \code{[Y]}};
+  \node[proc, right=8mm of g, minimum width=22mm] (ks) {use SAM\\mask \code{[S]}};
+  \node[proc, below=7mm of g, minimum width=40mm] (r) {rasterise large$\rightarrow$small:\\class \& instance masks};
+  \draw[arr] (f) -- (y);
+  \draw[arr] (y) -- (s);
+  \draw[arr] (s) -- (g);
+  \draw[arr] (g) -- node[lbl,above]{no} (ky);
+  \draw[arr] (g) -- node[lbl,above]{yes} (ks);
+  \draw[arr] (ky) |- (r);
+  \draw[arr] (ks) |- (r);
+\end{tikzpicture}
+\caption{Hybrid segmentation pipeline (\code{hybrid_segmenter.py}).}
+\label{fig:seg-flow}
+\end{figure}
+
+\subsection{3D mapping from a 2D LiDAR}
+
+Although a 2D LiDAR sees only one plane, the vehicle flies at different altitudes, and
+the planes it sees can be stacked one above the other. The \code{scan_to_3d} node
+transforms every scan with the pose at the moment it was captured,
+$\,^{o}\mathbf{T}_{l}(t)= {}^{o}\mathbf{T}_{b}(t)\,{}^{b}\mathbf{T}_{l}$, including
+the altitude, roll, pitch, yaw and mounting offset, and in this way scans taken at
+different heights build up into a 3D map. Points go into \SI{5}{\centi\metre} voxels. A
+voxel is displayed only once it has been hit twice, and scans taken at a tilt of more
+than \SI{30}{\degree} are dropped. The map is published at \SI{1}{\hertz} and saved in
+PLY format. The quality of the map is limited by the accuracy of the altitude estimate
+and by the sideways drift of the flow-based position.
+
+\subsection{Observability and health metrics}
+
+With the processing spread over two computers and a radio link, a fault can arise at
+many places, and the harder part of handling it is usually finding where it lies. To
+help with this, the \code{metrics_monitor} node publishes health metrics under
+\topic{/metrics/*}, covering message rate, jitter, latency, decode time, bandwidth,
+nearest obstacle, odometry age, path length, commanded speed and CPU load. Every metric
+is graded OK, WARN or FAIL, collected on \topic{/diagnostics} and shown in RViz. One of
+them, the \emph{scan agreement} $\alpha$, tests the entire chain of transforms and time
+stamps in one go. It is the fraction of LiDAR points within the local costmap that land
+on a lethal cell (value 100 in the \code{OccupancyGrid}) or on one of its eight
+neighbours,
+\begin{equation}
+  \alpha = \frac{\left|\{\,i : \max_{c\in\mathcal{N}_8(\text{cell}(\mathbf{p}_i))\cup\{\text{cell}(\mathbf{p}_i)\}} C(c) = 100\,\}\right|}{\left|\{\,i : \mathbf{p}_i \in \text{costmap}\}\right|}.
+  \label{eq:agreement}
+\end{equation}
+If $\alpha$ is near 1, the costmap and the scan agree. A drop in $\alpha$ means that
+something between the two has gone wrong, usually a wrong sensor transform, stale
+odometry or lost scans.

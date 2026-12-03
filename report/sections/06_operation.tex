@@ -2,11 +2,11 @@
 \section{Operation instructions}
 \label{sec:operation}
 
-\subsection{Start-up sequence}
+\subsection{Starting up}
 
-The ground computer must be started first, because the camera stream is a TCP
-connection initiated by the Pi towards a listening laptop.
-\Cref{fig:opflow} summarises the procedure.
+The laptop has to be started first, since the Pi initiates the camera connection,
+which fails if the laptop is not already listening. The complete procedure is shown in
+\cref{fig:opflow}.
 
 \begin{lstlisting}[language=bash]
 # 1. Laptop
@@ -50,56 +50,60 @@ cd ~/raspberry_pi && python3 start_streams.py --nav-cmds
 \subsection{Pre-flight checks}
 
 \begin{itemize}[leftmargin=*,itemsep=1pt]
-  \item RViz shows the scan, camera and both costmaps, and the diagnostics overlay
-    reads OK.
-  \item Nominal topic rates (documented in \code{docs/QUICKSTART.md}):
-    \topic{/odom} $\approx$\SI{30}{\hertz}, \topic{/scan} $\approx$\SI{7}{\hertz},
-    \topic{/camera/image_raw} $\approx$\SI{15}{\hertz} (camera-limited),
-    \topic{/segmentation/detections} $\approx$\SI{15}{\hertz}. Check with
-    \code{ros2 topic hz}.
-  \item Carried by hand, the vehicle moves in RViz and the scan stays aligned with the
-    costmap.
-  \item The RC override has been tested: switching out of \code{GUIDED} stops
-    autonomous motion.
+  \item RViz displays the scan, the camera image and both the costmaps, and the health
+    panel reports OK.
+  \item The topic rates reported by \code{ros2 topic hz} are close to their nominal
+    values, i.e., about \SI{30}{\hertz} on \topic{/odom}, \SI{7}{\hertz} on
+    \topic{/scan}, \SI{15}{\hertz} on \topic{/camera/image_raw} (camera-limited) and
+    \SI{15}{\hertz} on \topic{/segmentation/detections}.
+  \item When the vehicle is carried by hand, its pose follows in RViz and the scan
+    remains registered to the costmap.
+  \item The RC override is tested, and it is confirmed that leaving \code{GUIDED} stops
+    the autonomous motion.
 \end{itemize}
 
 \subsection{Flight}
 
 \begin{enumerate}[leftmargin=*,itemsep=1pt]
-  \item Arm and take off with the RC transmitter. \code{ALT_HOLD} is recommended
-    first; \code{POSHOLD} requires optical flow.
-  \item Switch to \code{GUIDED} with the RC mode switch. The laptop cannot arm the
-    vehicle or change its mode for the pilot.
-  \item In RViz, set a \emph{Nav2 Goal}. The vehicle follows only while armed and in
-    \code{GUIDED}, at no more than \SI{0.5}{\metre\per\second}, and stops when
-    commands cease for \SI{0.5}{\second}.
-  \item To take over, switch out of \code{GUIDED}. Land and disarm with the RC, then
-    stop the Pi, then the laptop.
+  \item Arm and take off manually. In our flights, \code{ALT_HOLD} was used for the
+    same, since \code{POSHOLD} depends on the optical flow.
+  \item Select \code{GUIDED} on the mode switch. The ground software never arms the
+    vehicle (\code{auto_arm=false}).
+  \item Set a \emph{Nav2 Goal} in RViz. The vehicle moves towards it only while it is
+    armed and in \code{GUIDED}, at a speed of at most \SI{0.5}{\metre\per\second}, and
+    it stops if no command arrives within \SI{0.5}{\second}
+    (\cref{sec:design-safety}).
+  \item Leaving \code{GUIDED} returns the control to the pilot. Land and disarm
+    manually, and then stop the Pi followed by the laptop.
 \end{enumerate}
-Fly in visual line of sight, in a clear area, with a spotter, and never over people.
+The flights should always be carried out within the visual line of sight, in an open
+area, with a second person observing and never over people.
 
 \subsection{Monitoring and logging}
 
-Every health signal is a ROS topic under \topic{/metrics/} and can be plotted in
-PlotJuggler or \code{rqt_plot}. The 3D map is saved on shutdown to
-\code{~/drone_maps/map3d_*.ply}, or on demand with the \code{/map_3d/save} service.
-The Pi tool \code{sensor_telemetry.py --log flight.csv} records autopilot telemetry
-directly; this is how the bench data in \cref{sec:val-bench} were obtained.
+Each health metric is published on its own topic under \topic{/metrics/}, so that any
+of them can be plotted in PlotJuggler or \code{rqt_plot}. The 3D map is written to
+\code{~/drone_maps/map3d_*.ply} at the shutdown or on a call to the
+\code{/map_3d/save} service. On the laptop, \code{plotjuggler_bridge.py} forwards the
+incoming telemetry to PlotJuggler and logs it to CSV simultaneously, and the bench data
+of \cref{sec:val-bench} were recorded in this manner. To log the autopilot data on the
+Pi itself, \code{sensor_telemetry.py --log flight.csv} can be used.
 
-\subsection{ROS-free and bench tools}
+\subsection{Standalone tools}
 
-With the propellers removed, \code{drone_cli.py}, \code{arm_disarm.py} and
-\code{set_mode.py} arm, disarm and change mode. \code{arm_disarm.py --arm --force}
-bypasses pre-arm checks for bench use. \code{live_segmentation.py} and
-\code{camera_receiver.py} run perception or a viewer on the laptop without ROS.
-\code{fake_pi.py} replays synthetic telemetry and LiDAR into the ground stack for
-testing without hardware.
+Several tasks do not require ROS. With the propellers removed, \code{drone_cli.py},
+\code{arm_disarm.py} and \code{set_mode.py} are used to arm, disarm and change the
+modes, and on the bench, \code{arm_disarm.py --arm --force} bypasses the pre-arm
+checks. The segmentation or the plain video can be viewed on the laptop with
+\code{live_segmentation.py} or \code{camera_receiver.py} respectively. Without any
+hardware, \code{fake_pi.py} feeds the laptop with synthetic telemetry and LiDAR scans,
+which was used to test the ground software before the vehicle was ready.
 
 \subsection{Troubleshooting}
 
 \begin{table}[H]
 \centering\small
-\caption{Common faults (\code{docs/QUICKSTART.md}, \code{raspberry_pi/README.md}).}
+\caption{Common faults.}
 \label{tab:troubleshoot}
 \begin{tabularx}{\textwidth}{p{4.3cm} L}
 \toprule
@@ -121,25 +125,32 @@ Throttle locked at 40\% & Vibration guard tripped: release (\code{r}) or disarm 
 \subsection{Simulation}
 \label{sec:op-sim}
 
-The simulation uses PX4 SITL in Gazebo Harmonic, connected to ROS~2 by the
-Micro~XRCE-DDS agent. It is not ArduPilot. The apt \code{ros_gz_bridge} for Humble
-targets Gazebo Fortress and receives nothing from Harmonic, so we wrote a
-bridge built on Harmonic's Python transport bindings.
-\begin{itemize}[leftmargin=*,itemsep=1pt]
-  \item \code{ros2 launch x500_navigation sim_baylands.launch.py}: x500 with a
-    \SI{270}{\degree}, \SI{30}{\metre} 2D LiDAR in PX4's Baylands park, spawned in a tree
-    grove. The vehicle arms and climbs to \SI{2}{\metre} automatically. SLAM~Toolbox
-    maps and Nav2 plans; the bridge flies OFFBOARD at up to \SI{1}{\metre\per\second}.
-  \item \code{ros2 launch x500_navigation sim_office.launch.py}: a generated
-    $24\times16$\,m office (open-plan area, meeting room, kitchen, offices, server
-    room, \SI{2.5}{\metre} corridor, \SI{1.6}{\metre} doorways). Flight is at
-    \SI{1.5}{\metre} and \SI{0.5}{\metre\per\second}, with autonomous frontier
-    exploration \cite{yamauchi1997frontier} (\code{explore_lite}) that returns to the
-    lobby when no frontier remains.
-\end{itemize}
-The office was designed around the 2D LiDAR's blind spots. Furniture is either
-$\le$\SI{1.1}{\metre} tall (flown over and not seen) or $\ge$\SI{2}{\metre} tall (seen
-and avoided), with nothing in between. Flying below about \SI{1.3}{\metre} would allow
-collisions with furniture the LiDAR cannot see. In simulation, PX4's estimator still
-uses simulated GNSS: the LiDAR is used for mapping and avoidance, but is not fed back
-into the autopilot's state estimate.
+In the simulation, PX4 is used instead of ArduPilot. It runs in Gazebo Harmonic and is
+connected to ROS~2 through the Micro~XRCE-DDS agent. It is to be noted that the
+\code{ros_gz_bridge} shipped with Humble targets Gazebo Fortress and receives nothing
+from Harmonic, so a custom bridge is written on top of the Harmonic Python bindings.
+
+Two worlds are provided, both of which are launched with \code{ros2 launch} from the
+\code{x500_navigation} package. The first world, \code{sim_baylands.launch.py}, spawns
+an x500 with a \SI{270}{\degree}, \SI{30}{\metre} 2D LiDAR among the trees in the
+Baylands park of PX4, where the vehicle arms itself and climbs to \SI{2}{\metre}. Then,
+SLAM~Toolbox builds the map, Nav2 plans the route, and the bridge flies the vehicle in
+OFFBOARD mode at up to \SI{1}{\metre\per\second}. The second world,
+\code{sim_office.launch.py}, uses a procedurally generated $24\times16$\,m office with
+an open work area, a meeting room, a kitchen, private offices, a server room, a
+\SI{2.5}{\metre} corridor and \SI{1.6}{\metre} doors. In this world, the vehicle flies
+at \SI{1.5}{\metre} altitude and \SI{0.5}{\metre\per\second}, and the frontier
+exploration \cite{yamauchi1997frontier} (\code{explore_lite}) repeatedly sends it to
+the boundary of the unexplored region and returns it to the lobby once nothing is left
+to explore.
+
+The office is designed around blind spots of 2D LiDAR, such that all the furniture
+is either at most \SI{1.1}{\metre} tall, so that the vehicle passes over it without
+seeing it, or at least \SI{2}{\metre} tall, so that it appears in the scan and is
+avoided, with nothing in between. The drawback of this design is that if the vehicle
+sinks below about \SI{1.3}{\metre}, it may strike a piece of furniture that the LiDAR
+has never observed.
+
+\noindent\textit{Remark 2:} PX4 still receives a simulated GNSS signal in these runs,
+and the LiDAR is used only for mapping and avoidance, without entering the state
+estimate of the autopilot.

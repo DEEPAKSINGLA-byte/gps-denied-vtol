@@ -2,16 +2,18 @@
 \section{Design files summary}
 \label{sec:designfiles}
 
-All design files are in our repository. The system is defined almost
-entirely by software and configuration. There are no custom PCBs and no
-custom-fabricated parts: the sensors are fixed to the F450 frame with standard mounting
-hardware (\cref{fig:hwphoto}), so no CAD files are required.
-\Cref{tab:designfiles} lists the principal files. Third-party packages
-(\code{m-explore-ros2}, \code{px4_msgs}) keep their upstream licences.
+All the files required to reproduce the system are available in the project
+repository, and most of them are source code or configuration files. No PCBs or custom
+parts are designed in this work, as the sensors are attached to the F450 frame with
+standard fasteners and mounts (cf.\ \cref{fig:hwphoto}), so there are no CAD files to
+be released. The principal files are listed in \cref{tab:designfiles}, whereas the
+third-party packages (\code{m-explore-ros2}, \code{px4_msgs}) retain their own
+licences.
 
 \begin{longtable}{p{5.6cm} p{2.0cm} p{2.1cm} p{4.6cm}}
 \caption{Design files summary. Paths are relative to the repository root.
-Licence: not yet chosen by the authors (see Specifications table).}
+Licences: MIT for software, CERN-OHL-P v2 for hardware documentation (see
+Specifications table).}
 \label{tab:designfiles}\\
 \toprule
 \textbf{Design file} & \textbf{Type} & \textbf{Runs on} & \textbf{Purpose} \\
@@ -41,7 +43,6 @@ Licence: not yet chosen by the authors (see Specifications table).}
 \code{ros2_ws/src/quadcopter_perception/} & ROS~2 pkg & laptop & Hybrid YOLO--SAM segmentation, tests \\
 \code{ros2_ws/src/x500_px4_bridge/} & ROS~2 pkg & laptop & Simulation PX4 bridge, safety filter, Gazebo bridge \\
 \code{scripts/setup_laptop_timeserver.sh} & Shell & laptop & \code{chrony} server set-up \\
-\code{docs/*.md} & Markdown & -- & Problem statement, objectives, solutions, setup, quick start, reference \\
 \end{longtable}
 
 %% ---------------------------------------------------------------------
@@ -50,14 +51,14 @@ Licence: not yet chosen by the authors (see Specifications table).}
 
 \subsection{Design target (onboard configuration)}
 
-\Cref{tab:bom-target} gives our costed bill of materials for the fully onboard
-design target. Prices are in Indian rupees at the time of sourcing; links are in \code{docs/BOM.md}. The table covers the
-avionics and sensing payload only; the airframe and propulsion can be reused from the
-prototype (\cref{tab:bom-prototype}).
+The costed bill of materials for the target onboard design is given in
+\cref{tab:bom-target}, with the prices in rupees as quoted at the time of the market
+survey. Only the electronics and sensors are listed, since the frame and propulsion are
+carried over from the prototype (\cref{tab:bom-prototype}).
 
 \begin{table}[H]
 \centering\small
-\caption{Design-target bill of materials (\code{docs/BOM.md}).}
+\caption{Design-target bill of materials.}
 \label{tab:bom-target}
 \begin{tabularx}{\textwidth}{r p{4.2cm} L r r}
 \toprule
@@ -75,18 +76,19 @@ prototype (\cref{tab:bom-prototype}).
 \end{tabularx}
 \end{table}
 
-\noindent\emph{Note.} The battery we listed
-($\approx$\SI{10}{\minute} flight) does not meet the $\ge$\SI{30}{\minute}
-endurance objective. Meeting that objective will need a larger battery and a
-re-evaluated payload budget (\cref{sec:limitations}).
+\noindent\emph{Note.} One shortcoming of this design is already visible, since with the
+listed battery, the endurance is only about \SI{10}{\minute}, which is well short of
+the $\ge$\SI{30}{\minute} objective. So, a larger battery and a revised mass budget
+will be required to meet it (\cref{tab:kpistatus}).
 
 \subsection{Current prototype}
 
-\Cref{tab:bom-prototype} lists the components of the prototype we built and where each
-came from. \Cref{tab:bom-spend} lists everything we bought for it under the Design
-Practicum course, with prices including GST as invoiced. The total spend was
-\INR{52{,}714}. The Pixhawk~6C, YDLIDAR~G2, USB camera, flight battery and RC
-transmitter came from laboratory stock and were not purchased.
+The composition of the prototype and the source of each part are given in
+\cref{tab:bom-prototype}. Further, all the purchases made for the prototype under the
+Design Practicum course are listed in \cref{tab:bom-spend} at the invoice prices
+including GST, for a total of \INR{52{,}714}. It is to be noted that several key
+components, namely the Pixhawk~6C, the YDLIDAR~G2, the USB camera, the flight battery
+and the RC transmitter, were borrowed from the laboratory stock without any cost for the project.
 
 \begin{table}[H]
 \centering\small
@@ -142,8 +144,10 @@ including GST, from the supplier invoices).}
 \end{tabularx}
 \end{table}
 
-\noindent Of the total, \INR{17{,}972} went on items that did not end up on the vehicle
-(\#1, \#6, \#11).
+\noindent Out of this amount, \INR{17{,}972} was spent on the items that never flew on
+the vehicle (\#1, \#6, \#11), as the Pixhawk~2.4.8 and the IMX219 camera were replaced
+by the Pixhawk~6C of the laboratory and a USB camera respectively, and the
+\SI{1800}{KV} motors were not fitted.
 
 \subsection{Software bill of materials}
 

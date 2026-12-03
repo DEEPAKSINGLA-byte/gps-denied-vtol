@@ -1,0 +1,177 @@
+%% ---------------------------------------------------------------------
+\section{Discussion, limitations and future work}
+\label{sec:discussion}
+
+\subsection{Summary of results}
+
+On the real vehicle, Nav2 flew the quadrotor around a square path among trees,
+outdoors and at night, without stick input from the pilot. In a separate
+\SI{7}{\minute} \code{GUIDED} hover at \SI{2.5}{\metre} above grass and without GNSS,
+the vehicle drifted \SI{1.6}{\metre} (\cref{sec:val-hwdemo}). In simulation, over 26
+flights and \SI{1.7}{h} evaluated against Gazebo ground truth, three office
+explorations were completed, each covering about \SI{100}{m} in 7--8 minutes and two
+of them without any contact. The speed limits held (95th percentile below
+\SI{0.52}{m/s}) and the RMS altitude error was 3--\SI{14}{cm}. The four falls exposed
+two genuine problems, namely altitude loss during braking and insufficient clearance
+between obstacles and the propellers (\cref{tab:simincidents}).
+
+At the system level, an unmodified ArduPilot vehicle was given a LiDAR, optical-flow
+odometry, Nav2, semantic perception and health monitoring using USB connections only,
+with five layers of command safety and permanent pilot override. The software-path
+latency of the link is now a few milliseconds (\cref{tab:latency}), no stream is
+fragmented any longer, and every stream reports its own health. The bench data confirm
+the need for external aiding: inertial-only integration of real autopilot data gave
+\SI{86.5}{\metre} of error in \SI{25}{\second} and still \SI{4.6}{\metre} after the
+static bias was removed, while at rest the ZUPT statistics stay about an order of
+magnitude inside their thresholds. Finally, the hybrid segmenter runs at
+\SI{31.6}{\milli\second} per frame, about twice the rate the camera requires, and all
+17 unit tests pass.
+
+\subsection{Status of the KPIs}
+
+\begin{table}[H]
+\centering\small
+\caption{Verification status of each KPI for the current prototype.}
+\label{tab:kpistatus}
+\begin{tabularx}{\textwidth}{p{2.8cm} p{3.2cm} L}
+\toprule
+\textbf{KPI} & \textbf{Status} & \textbf{Evidence / gap} \\
+\midrule
+Trajectory error $<0.5\%$ & Not measured & Requires flights with ground truth (motion capture, surveyed markers or total station). The trade study predicts 1.4--1.5\% for the prototype's sensing, i.e.\ above target \\
+Hover drift $\le\pm$\SI{5}{\centi\metre}/\SI{10}{\minute} & Not met & \SI{1.6}{\metre} over \SI{7}{\minute} in flight (\cref{sec:val-hwdemo}); about 10$\times$ better than GNSS-free fallback, over 30$\times$ the target \\
+State $\ge$\SI{100}{\hertz}, vision $\ge$\SI{30}{\hertz} & Partly & Ground \topic{/odom} $\approx$\SI{30}{\hertz} (autopilot EKF runs faster internally). Camera $\approx$\SI{15}{\hertz}, limited by the USB camera. Perception capacity 32\,FPS \\
+Compute $\le$\SI{15}{\watt} onboard & Not met by design & Processing is off-board on a GPU laptop in the prototype \\
+\SIrange{0}{10000}{lux} & Partly & LiDAR- and flow-based navigation is in principle independent of illumination; camera perception is not. Untested \\
+Endurance $\ge$\SI{30}{\minute} & Not met & Target battery is recorded as $\approx$\SI{10}{\minute} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{kpi_status.pdf}
+\caption{Each measurable KPI as a fraction of its target, on a log scale. Three KPIs
+are omitted: trajectory error, which has not been measured; onboard compute, which is
+off-board by design; and illumination, which is untested. For hover drift the ratio is
+target over achieved, so 3\% corresponds to 32 times the allowed drift.}
+\label{fig:kpistatus}
+\end{figure}
+
+\subsection{Limitations}
+\label{sec:limitations}
+
+\begin{enumerate}[leftmargin=*,itemsep=2pt]
+  \item \textbf{Limited flight testing.} This is the most serious gap. The hover drift
+    of \SI{1.6}{\metre} in \SI{7}{\minute} comes from a single trial at
+    \SI{2.5}{\metre} over grass, and the square-path flight had no external reference,
+    so path-tracking accuracy, avoidance success rate and over-the-air latency are all
+    still unknown. The drift is also far above the target. Three explanations are
+    plausible: the grass, which is repetitive and moves in the propeller downwash; the
+    loss of texture detail seen by the flow sensor at \SI{2.5}{\metre}; and the EKF
+    tuning of the autopilot. Repeating the test over a textured mat at
+    \SIrange{1}{1.5}{\metre} should separate these effects. The simulation results
+    (\cref{sec:val-simlogs}) rely on ideal sensors and cannot substitute for real
+    tests.
+  \item \textbf{Insufficient obstacle clearance in simulation.} Four of the nine office
+    flights ended in a fall, most likely after a propeller strike
+    (\cref{tab:simincidents}). Part of the cause is a design error on our side: the
+    bridge measures its \SI{0.65}{m} stop distance from the LiDAR, whereas the
+    propellers extend about \SI{0.38}{m} from the centre. In addition, sagging by up
+    to \SI{47}{cm} while braking brought the vehicle down to the height of furniture
+    that the LiDAR cannot see. Both issues must be resolved before the real vehicle is
+    flown indoors.
+  \item \textbf{Dependence on the ground station.} Without Wi-Fi there is neither
+    planning nor perception. A link loss leaves the vehicle in a safe state, since
+    stale commands are discarded and the autopilot holds position, but it ends the
+    mission. The target design addresses this by moving all processing onboard.
+  \item \textbf{No loop closure.} On the real vehicle Nav2 operates in the drifting
+    \code{odom} frame, and SLAM has so far been used only in simulation. Flow-based
+    position drifts with distance travelled. The ground software does not fuse flow,
+    LiDAR and IMU in a probabilistically weighted manner, and \code{/odom} carries no
+    covariance.
+  \item \textbf{Planar sensing.} The LiDAR observes a single plane and nothing above
+    or below it. The simulated office was designed around this limitation
+    (\cref{sec:op-sim}), but real rooms will be less accommodating. The
+    \code{scan_to_3d} map serves visualisation only and is not used by the
+    costmaps.
+  \item \textbf{Uncalibrated extrinsics.} The LiDAR and camera transforms are still
+    estimates and must be measured on each build (\cref{sec:build-calib}).
+  \item \textbf{Optical-flow assumptions.} The flow model assumes a flat floor and a
+    correct \code{FLOW_ORIENT_YAW}. Over plain or reflective floors the flow quality
+    drops; samples below quality 20 are rejected and the velocity is then set to
+    zero.
+  \item \textbf{Simulation-to-reality gap.} In simulation PX4 flies in OFFBOARD with
+    simulated GNSS, while the real vehicle runs ArduPilot in \code{GUIDED} without any
+    GNSS. The LiDAR safety filter also exists only in simulation.
+  \item \textbf{Literature-based screening.} The values in the 15-modality comparison
+    are typical figures from the literature, not our own measurements.
+\end{enumerate}
+
+\subsection{Future work}
+
+The following steps are listed roughly in the order of the timeline
+(\cref{tab:timeline}) and of the limitations above:
+\begin{enumerate}[leftmargin=*,itemsep=2pt]
+  \item \textbf{Instrumented flight tests.} Repeat the hover and fly figure-of-eight
+    paths with an external ground-truth reference, and report the trajectory RMSE,
+    drift as a percentage of distance, avoidance success rate and the distribution of
+    over-the-air latency from \topic{/metrics/*/latency_ms}.
+  \item \textbf{Remedies for the simulated falls.}
+    \begin{itemize}[nosep]
+      \item Measure the safety distances from the propeller tips rather than from the
+        LiDAR.
+      \item Hold altitude during braking.
+      \item Add a regression test that replays the office exploration and fails on any
+        fall; the log analysis can already detect them.
+      \item Repeat the analysis with GNSS disabled in PX4, using SLAM or optical flow
+        for position.
+    \end{itemize}
+  \item \textbf{SLAM on the real vehicle.} Run SLAM~Toolbox on the real scans to obtain
+    a loop-closed \code{map}$\rightarrow$\code{odom} transform, and feed the result
+    back to the autopilot EKF through MAVLink \code{VISION_POSITION_ESTIMATE} or
+    \code{ODOMETRY}, so that the autopilot's own position also stops drifting and not
+    only the planner's.
+  \item \textbf{Onboard safety filter.} Move the LiDAR velocity filter from the
+    simulation bridge to the Pi, so that it remains effective when the link
+    degrades.
+  \item \textbf{Onboard processing}, as in the target design: a stereo camera with
+    visual-inertial odometry (ORB-SLAM3 or VINS-Fusion) on a Raspberry Pi~5 and PX4
+    on the Kakute H7, with the present link reduced to monitoring telemetry. The
+    power draw must be verified against the \SI{15}{\watt} budget.
+  \item \textbf{Embedded perception.} Benchmark YOLO alone, and SAM at reduced input
+    size, on the Pi~5 or an add-on accelerator, and add the detections to the costmap
+    as a semantic layer.
+  \item \textbf{Natural-language goals} (objective 11). A first attempt exists in
+    \code{scripts/context_learning.py}, where a large language model (LLM) maps a user
+    request to an object in a JSON list. It still has to be connected to the map of
+    detected objects, and every goal returned by the LLM must be validated against the
+    costmap before the vehicle moves.
+  \item \textbf{Degraded-condition testing} in darkness, smoke and glare, with an
+    occluded camera and a saturated IMU (objectives 3 and 5).
+  \item \textbf{Open-hardware release}, completed by publishing an archived version
+    with a DOI.
+\end{enumerate}
+
+\begin{table}[H]
+\centering\small
+\caption{Project timeline and status (nine weeks in total).}
+\label{tab:timeline}
+\begin{tabularx}{\textwidth}{l p{2.2cm} L}
+\toprule
+\textbf{Phase} & \textbf{Weeks} & \textbf{Scope (milestone)} \\
+\midrule
+0 Concept & done & Problem statement, 15-solution survey, scoring, design choice, BOM \\
+1 Hardware & 1--2 & Procure target parts, PX4 on Kakute H7, test rig, ELRS and failsafes (manual flight) \\
+2 Sensing & 2--3 & Stereo calibration, rectified images $\ge$\SI{30}{\hertz}, depth, IMU-only baseline \\
+3 Estimation \& SLAM & 4--5 & VIO, EKF/factor-graph fusion, loop closure, KPI measurement (bounded drift) \\
+4 Planning & 6 & Costmaps from depth, Nav2 tuning, static/dynamic avoidance \\
+5 Language & 7 & LLM goal grounding with costmap validation (``go to the window'') \\
+6 Full system & 8--9 & End-to-end GPS-free mission, degraded-condition tests, KPI sign-off \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\noindent Phases 1--4 will continue on the prototype and in the simulation described
+here. The link, safety, planning and perception components are expected to carry over
+to the onboard design with only minor changes, which was the main reason for building
+them in this way.

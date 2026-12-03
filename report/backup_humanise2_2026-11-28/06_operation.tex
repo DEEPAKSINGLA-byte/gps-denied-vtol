@@ -1,0 +1,153 @@
+%% ---------------------------------------------------------------------
+\section{Operation instructions}
+\label{sec:operation}
+
+\subsection{Starting up}
+
+The laptop has to be started before the Pi. It is the Pi that opens the camera
+connection, and this fails if the laptop is not yet listening. \Cref{fig:opflow} gives
+the whole procedure.
+
+\begin{lstlisting}[language=bash]
+# 1. Laptop
+cd ~/gps-denied-vtol/ros2_ws && source install/setup.bash
+ros2 launch x500_navigation navigation_real.launch.py pi_ip:=<pi_ip>
+#    options: camera:=false segmentation:=false rviz:=false map3d:=false
+#             seg_sam_imgsz:=768|1024  seg_sam_model:=none
+
+# 2. Raspberry Pi
+ssh <user>@<pi_ip>
+cd ~/raspberry_pi && python3 start_streams.py --nav-cmds
+#    look for: "clock synced to laptop ... offset ..."
+\end{lstlisting}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=4mm]
+  \node[term] (a) {Props off (first time)};
+  \node[proc, below=of a] (b) {Laptop: \code{navigation_real.launch.py}};
+  \node[proc, below=of b] (c) {Pi: \code{start_streams.py --nav-cmds}};
+  \node[dec, below=of c] (d) {RViz status OK?\\rates nominal?};
+  \node[proc, right=12mm of d, minimum width=30mm] (fix) {troubleshoot\\(\cref{tab:troubleshoot})};
+  \node[proc, below=of d] (e) {hand-carry test: scan\\stays registered to map};
+  \node[proc, below=of e] (f) {RC: arm, take off (\code{ALT_HOLD})};
+  \node[proc, below=of f] (g) {RC: switch to \code{GUIDED}};
+  \node[proc, below=of g] (h) {RViz: Nav2 Goal};
+  \node[dec, below=of h] (i) {anomaly?};
+  \node[proc, right=12mm of i, minimum width=30mm] (j) {RC: switch out\\of \code{GUIDED}};
+  \node[term, below=of i] (k) {RC: land, disarm; Ctrl-C Pi, then laptop};
+  \draw[arr] (a)--(b); \draw[arr] (b)--(c); \draw[arr] (c)--(d);
+  \draw[arr] (d)--node[lbl,above]{no}(fix); \draw[arr] (fix.north) |- (c.east);
+  \draw[arr] (d)--node[lbl,right]{yes}(e); \draw[arr] (e)--(f); \draw[arr] (f)--(g);
+  \draw[arr] (g)--(h); \draw[arr] (h)--(i);
+  \draw[arr] (i)--node[lbl,above]{yes}(j); \draw[arr] (j) |- (k.east);
+  \draw[arr] (i)--node[lbl,right]{no / goal reached}(k);
+\end{tikzpicture}
+\caption{Operating procedure for a supervised autonomous flight.}
+\label{fig:opflow}
+\end{figure}
+
+\subsection{Pre-flight checks}
+
+\begin{itemize}[leftmargin=*,itemsep=1pt]
+  \item RViz shows the scan, the camera image and both costmaps, and the health panel
+    reports OK.
+  \item \code{ros2 topic hz} gives rates close to nominal, i.e.\ about
+    \SI{30}{\hertz} on \topic{/odom}, \SI{7}{\hertz} on \topic{/scan},
+    \SI{15}{\hertz} on \topic{/camera/image_raw} (limited by the camera) and
+    \SI{15}{\hertz} on \topic{/segmentation/detections}.
+  \item With the vehicle carried by hand, the pose in RViz follows it and the scan
+    stays registered to the costmap.
+  \item The RC override has been tried out, and it has been checked that leaving
+    \code{GUIDED} stops the autonomous motion.
+\end{itemize}
+
+\subsection{Flight}
+
+\begin{enumerate}[leftmargin=*,itemsep=1pt]
+  \item Arm and take off by hand. We used \code{ALT_HOLD} for this, because
+    \code{POSHOLD} relies on the optical flow.
+  \item Select \code{GUIDED} on the mode switch. Arming is never done by the ground
+    software (\code{auto_arm=false}).
+  \item Place a \emph{Nav2 Goal} in RViz. The vehicle heads for it only while it is
+    armed and in \code{GUIDED}, at \SI{0.5}{\metre\per\second} at most, and it stops
+    if \SI{0.5}{\second} pass without a command (\cref{sec:design-safety}).
+  \item Switching out of \code{GUIDED} gives control back to the pilot. Land and
+    disarm by hand, then stop the Pi first and the laptop after it.
+\end{enumerate}
+Always fly within visual line of sight, in an open area and never over people, with a
+second person watching.
+
+\subsection{Monitoring and logging}
+
+All health metrics have their own topics under \topic{/metrics/}, so any of them can be
+plotted with PlotJuggler or \code{rqt_plot}. The 3D map is saved to
+\code{~/drone_maps/map3d_*.ply} on shutdown, or whenever the \code{/map_3d/save}
+service is called. On the laptop, \code{plotjuggler_bridge.py} passes the incoming
+telemetry to PlotJuggler and at the same time writes it to a CSV file, and the bench
+data of \cref{sec:val-bench} were recorded in this way. For logging the autopilot data
+on the Pi itself there is \code{sensor_telemetry.py --log flight.csv}.
+
+\subsection{Standalone tools}
+
+A number of tasks can be done without ROS. With the propellers off,
+\code{drone_cli.py}, \code{arm_disarm.py} and \code{set_mode.py} arm and disarm the
+vehicle and change its mode, and on the bench \code{arm_disarm.py --arm --force} skips
+the pre-arm checks. To watch the segmentation, or just the video, on the laptop,
+\code{live_segmentation.py} or \code{camera_receiver.py} can be used. For work without
+any hardware, \code{fake_pi.py} sends synthetic telemetry and LiDAR scans to the
+laptop. We relied on it to test the ground software before the vehicle was ready.
+
+\subsection{Troubleshooting}
+
+\begin{table}[H]
+\centering\small
+\caption{Common faults.}
+\label{tab:troubleshoot}
+\begin{tabularx}{\textwidth}{p{4.3cm} L}
+\toprule
+\textbf{Symptom} & \textbf{Action} \\
+\midrule
+No \topic{/odom} & Is \code{start_streams.py} running, targeting the laptop IP? Open firewall: \code{ufw allow 14550:14553/udp}, \code{ufw allow 5000/tcp} \\
+\code{Timed out waiting for heartbeat} & Autopilot powered and enumerated? \code{ls -la /dev/pixhawk}; \code{test_connection.py} \\
+\code{Device or resource busy} & Another process owns the autopilot port (\code{lsof /dev/pixhawk}) \\
+No \topic{/scan} & LiDAR on \code{/dev/ttyUSB0}? (the supervisor retries) \\
+No camera & Start the laptop before the Pi; do not run stand-alone tools on the same port \\
+Goals ignored & Pi started with \code{--nav-cmds}? Vehicle armed \emph{and} in \code{GUIDED}? \\
+\code{Arming DENIED} & Read the reason; indoors apply \cref{tab:apparams} \\
+High latency & Disable Wi-Fi power save; direct link; smaller frames (\code{--camera-size 424x240}) \\
+Throttle locked at 40\% & Vibration guard tripped: release (\code{r}) or disarm (\code{d}), inspect propellers/motors \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Simulation}
+\label{sec:op-sim}
+
+In simulation the autopilot is PX4 and not ArduPilot. It runs in Gazebo Harmonic and
+talks to ROS~2 through the Micro~XRCE-DDS agent. The \code{ros_gz_bridge} that ships
+with Humble is built for Gazebo Fortress and receives nothing from Harmonic, and in the
+end we wrote our own bridge on top of the Harmonic Python bindings.
+
+Two worlds are provided, and both are started with \code{ros2 launch} from the
+\code{x500_navigation} package. The first one, \code{sim_baylands.launch.py}, places an
+x500 carrying a \SI{270}{\degree}, \SI{30}{\metre} 2D LiDAR among the trees of PX4's
+Baylands park. The vehicle arms by itself and climbs to \SI{2}{\metre}, after which
+SLAM~Toolbox builds the map, Nav2 plans the route and the bridge flies the vehicle in
+OFFBOARD mode at up to \SI{1}{\metre\per\second}. The second one,
+\code{sim_office.launch.py}, uses a procedurally generated
+$24\times16$\,m office with an open work area, a meeting room, a kitchen, private
+offices, a server room, a \SI{2.5}{\metre} corridor and \SI{1.6}{\metre} doors. Here the
+vehicle flies at \SI{1.5}{\metre} altitude and \SI{0.5}{\metre\per\second}, and
+frontier exploration \cite{yamauchi1997frontier} (\code{explore_lite}) keeps sending it
+to the edge of the unexplored region, bringing it back to the lobby once nothing is
+left to explore.
+
+We designed the office around the blind spots of a 2D LiDAR. Every piece of furniture
+is either \SI{1.1}{\metre} tall or less, so that the vehicle flies over it without
+seeing it, or at least \SI{2}{\metre} tall, so that it shows up in the scan and is
+avoided, and nothing has a height in between. The price paid for this is that a vehicle
+sinking below about \SI{1.3}{\metre} can hit furniture which the LiDAR has never seen.
+It should also be noted that PX4 still receives a simulated GNSS signal in these runs,
+and that the LiDAR is used for mapping and avoidance only, without ever entering the
+autopilot's state estimate.

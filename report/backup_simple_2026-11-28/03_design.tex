@@ -1,0 +1,589 @@
+%% ---------------------------------------------------------------------
+\section{Design methodology and technical justification}
+\label{sec:design}
+
+\subsection{Trade study of GPS-denied navigation modalities}
+\label{sec:design-trade}
+
+Before picking sensors, we compared fifteen different ways of navigating without GPS
+(\cref{tab:solutions}). For each one we wrote down how much error it builds up (as a
+percentage of the distance flown), how much power it uses, how heavy it is, how often
+it gives a reading, how far it can see and how much it costs in rupees. We took these
+numbers from books and papers. We did not measure
+any of them ourselves. \Cref{fig:trade} shows the main ones together, and
+\cref{app:trade} has more graphs of the same data.
+
+\begin{table}[H]
+\centering\scriptsize
+\caption{Screening data for the 15 modalities (mid-range values).}
+\label{tab:solutions}
+\renewcommand{\arraystretch}{1.1}
+\begin{tabularx}{\textwidth}{r L r r r r r}
+\toprule
+\# & \textbf{Modality} & \textbf{Drift (\%)} & \textbf{Power (W)} & \textbf{Mass (g)} & \textbf{Rate (Hz)} & \textbf{Cost (kINR)} \\
+\midrule
+1 & 2D LiDAR + optical flow & 1.4 & 7.0 & 150 & 75 & 12.5 \\
+2 & Stereo camera V-SLAM (Pi~5) & 0.3 & 10.5 & 85 & 40 & 18.0 \\
+3 & 2D LiDAR + monocular RGB & 1.5 & 8.0 & 140 & 35 & 15.5 \\
+4 & Event camera odometry & 1.4 & 5.5 & 42.5 & 750 & 45.0 \\
+5 & Visual SLAM & 0.3 & 17.5 & 85 & 40 & 12.0 \\
+6 & Ultrasonic array & 2.5 & 1.25 & 27.5 & 30 & 16.5 \\
+7 & Optical flow + rangefinder & 3.5 & 2.0 & 25 & 75 & 7.75 \\
+8 & ArUco / fiducial tags & abs.\ $\pm$2\,cm & 2.0 & 20 & 20 & 5.0 \\
+9 & Three RGB cameras (Pi~5) & 0.65 & 13.0 & 105 & 22.5 & 14.0 \\
+10 & Depth camera (Pi~5) & 1.0 & 10.0 & 70 & 22.5 & 26.0 \\
+11 & 3D LiDAR SLAM (Pi~5) & 0.125 & 22.5 & 375 & 15 & 425 \\
+12 & FMCW mmWave radar & 2.0 & 7.0 & 120 & 35 & 77.5 \\
+13 & UWB beacons & abs.\ $\pm$2\,cm & 2.0 & 20 & 75 & 30.0 \\
+14 & Magnetic anomaly (MAGNAV) & 0.6 & 3.5 & 70 & 20 & 40.0 \\
+15 & Terrain matching (TERCOM) & 0.45 & 10.0 & 225 & 12.5 & 235 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\begin{subfigure}[t]{0.49\textwidth}
+  \includegraphics[width=\linewidth]{1_swap_tradeoff.png}
+  \caption{SWaP trade-off (bubble size = drift).}
+\end{subfigure}\hfill
+\begin{subfigure}[t]{0.49\textwidth}
+  \includegraphics[width=\linewidth]{2_drift_rate_comparison.png}
+  \caption{Drift rate ranking.}
+\end{subfigure}
+
+\vspace{2mm}
+\begin{subfigure}[t]{0.49\textwidth}
+  \includegraphics[width=\linewidth]{4_robustness_heatmap.png}
+  \caption{Environmental robustness (1 = fails, 5 = unaffected).}
+\end{subfigure}\hfill
+\begin{subfigure}[t]{0.49\textwidth}
+  \includegraphics[width=\linewidth]{12_mcda_scenarios.png}
+  \caption{Top-3 weighted scores per mission.}
+\end{subfigure}
+\caption{Concept-phase trade study. Values are screening estimates, not measurements.}
+\label{fig:trade}
+\end{figure}
+
+
+The first thing the table tells us is that low error is expensive. The most accurate
+options either cost a lot (3D LiDAR SLAM at about \INR{4.25} lakh, or terrain
+matching) or need something set up in the area first (UWB beacons, printed markers).
+
+\paragraph{How well each one copes} Next we gave each option a score from 1 (stops
+working) to 5 (not affected) for darkness, smoke or dust, bright glare, radio jamming
+and unknown places (\cref{fig:trade}c). Cameras have trouble in the dark and in smoke.
+Beacons are useless if they are jammed or were never set up. Of the options that need
+nothing set up beforehand, only LiDAR and radar still work with the lights off. Among
+those costing under \INR{20{,}000}, 2D LiDAR with optical flow scored best, with 22
+out of 25. The only option at any price that did better was mmWave radar, with 25.
+
+\paragraph{Scoring with weights} The ``best'' option depends on the job, so we scored
+them separately for three types of mission. For each mission $m$ we gave every
+criterion a weight $w_{m,j}$ (the weights add up to 1, $\sum_j w_{m,j}=1$). Then we
+rated each option from 1 to 10 on that criterion, $r_{i,j}\in[1,10]$, and added up
+the weighted ratings \cite{triantaphyllou2000mcdm}:
+\begin{equation}
+  S_{i,m} = \sum_{j} w_{m,j}\, r_{i,j}.
+\end{equation}
+The weights and the top three for each mission are in \cref{tab:mcda}.
+
+\begin{table}[H]
+\centering\small
+\caption{Weighted-sum ranking for three mission profiles (scores out of 10).}
+\label{tab:mcda}
+\begin{tabularx}{\textwidth}{p{2.5cm} L p{2.3cm} p{2.3cm} p{2.3cm}}
+\toprule
+\textbf{Mission} & \textbf{Weights} & \textbf{1st} & \textbf{2nd} & \textbf{3rd} \\
+\midrule
+Defence / jammed airspace & jamming 30\%, dark/smoke 25\%, SWaP 25\%, precision 20\% & mmWave radar (8.75) & 3D LiDAR SLAM (8.30) & Event camera (7.95) \\
+Underground inspection & darkness 35\%, precision 25\%, SWaP 20\%, unknown area 20\% & 3D LiDAR SLAM (9.10) & mmWave radar (8.40) & Depth camera, IR (7.80) \\
+Micro-UAV ($<$\SI{250}{\gram}) & mass 40\%, power 30\%, rate 15\%, precision 15\% & Optical flow + rangefinder (9.15) & UWB beacons (8.90) & ArUco markers (8.35) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{What we chose} We ended up with two setups: one to aim for later, and one
+to build now.
+\begin{enumerate}[leftmargin=*,itemsep=1pt]
+  \item \emph{Planned design: a stereo camera doing visual SLAM on a Raspberry Pi~5
+    (option~2).} Its error is under one percent, and it weighs less than
+    \SI{100}{\gram} and uses about \SI{10}{\watt}. It does not send out any signal,
+    needs nothing set up in the area, and fits inside both our \INR{45.7}k budget and
+    our \SI{500}{\gram} weight limit. Its weak points are darkness and scenes with
+    nothing to look at, such as a blank wall. We plan to use the flow and height
+    sensors to cover those cases.
+  \item \emph{Current prototype: 2D LiDAR + optical flow + a normal camera (options 1
+    and 3).} The simple reason is that we already had these sensors. They also suit
+    the job well. They work in the dark, they tell Nav2 where obstacles are in metres
+    without any extra work, and they leave the camera free for object detection. The
+    expected error is 1.4--1.5\%. We are using this drone to get the link, the path
+    planning and the safety features right, and the planned design will reuse all
+    three.
+\end{enumerate}
+
+\subsection{Which computer does what}
+
+To decide where each job should run, we asked two questions: how fast does it need to
+be, and what happens if it fails?
+\begin{itemize}[leftmargin=*,itemsep=1pt]
+  \item \textbf{Autopilot} (runs thousands of times a second): keeping the drone
+    level, controlling thrust, its own position filter (EKF3), driving the motors,
+    reading the remote control and handling safety. None of this needs the Pi to be
+    working.
+  \item \textbf{Raspberry Pi} (\SIrange{7}{30}{\hertz}): only moving data in and out.
+    It reads the sensors, writes down the exact time each reading was taken, packs
+    the data into small messages, and passes on speed commands after a safety check.
+    We kept ROS and any heavy work off the Pi so its timing stays steady, and so the
+    Pi~5 still has spare power for the onboard processing we want to add later.
+  \item \textbf{Laptop} (\SIrange{1}{30}{\hertz}): working out the position, obstacle
+    maps, path planning, object detection, showing data on screen and health checks.
+\end{itemize}
+
+\subsection{Making the link fast}
+\label{sec:design-link}
+
+On a link like ours, delay builds up in three places: sensors that collect data
+before sending it, waiting lines (queues) on the Pi, and the Wi-Fi itself. We worked
+on each of them one by one.
+
+\paragraph{One packet per message} If a network packet is bigger than the largest
+size the network allows (the MTU), it gets cut into pieces. If any one piece is lost,
+the whole message is lost. On Wi-Fi, where some pieces do get lost, a message cut into
+$n$ pieces arrives with probability
+\begin{equation}
+  P_{\text{deliver}} = (1-p)^{n},
+  \label{eq:frag}
+\end{equation}
+where $p$ is the chance of losing one piece. At first we sent the LiDAR data as JSON
+text, and one scan was about \SI{4}{kB}, so it was cut into $n{=}3$ pieces. We
+replaced it with the compact binary format in \cref{fig:packets}, whose length is
+\begin{equation}
+  L_{\text{scan}} = \underbrace{4}_{\text{magic}} + \underbrace{8}_{t_\text{capture}} +
+  \underbrace{2}_{N} + 2N + N = 14 + 3N\ \text{bytes},
+\end{equation}
+where $N$ is the number of readings. For $N{=}360$ this is \SI{1094}{B}, which easily
+fits in one packet. The flight data had the same problem, because each message had
+grown to \SIrange{1.6}{1.8}{kB}. We brought it down to \SI{1400}{B} or less. The
+navigation data goes in every packet, and five large items that rarely change
+(\code{global_position}, \code{ekf_status}, \code{vibration}, \code{rc_channels},
+\code{statustexts}) take turns, one per packet. \Cref{fig:delivery} uses
+\cref{eq:frag} to show how much this helps.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.5\textwidth]{packet_delivery.pdf}
+\caption{Probability that one LiDAR scan is delivered, as a function of per-fragment
+loss (\cref{eq:frag}). With 5\% loss, the single-datagram scan gets through 95\% of the
+time and the three-fragment JSON scan 86\%.}
+\label{fig:delivery}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[font=\scriptsize, x=1.1mm, y=1mm]
+  \def\h{7}
+  \draw[fill=blk1!20] (0,0)   rectangle (12,\h)  node[midway]{\texttt{'YDL1'}};
+  \draw[fill=blk1!10] (12,0)  rectangle (36,\h)  node[midway]{capture $t$ (f64)};
+  \draw[fill=blk1!20] (36,0)  rectangle (49,\h)  node[midway]{$N$ (u16)};
+  \draw[fill=blk3!15] (49,0)  rectangle (104,\h) node[midway]{$N\times$ range in mm (u16)};
+  \draw[fill=blk2!15] (104,0) rectangle (134,\h) node[midway]{$N\times$ intensity (u8)};
+  \foreach \x/\l in {0/0,12/4,36/12,49/14,104/{14+2N},134/{14+3N}} \node[below] at (\x,0) {\l};
+  \node[anchor=west] at (0,\h+3) {LiDAR datagram (UDP 14552), little-endian; byte offsets below};
+  \begin{scope}[yshift=-19mm]
+    \draw[fill=blk1!20] (0,0)  rectangle (22,\h)  node[midway, align=center]{meta length\\(u32)};
+    \draw[fill=blk1!20] (22,0) rectangle (44,\h)  node[midway, align=center]{payload length\\(u32)};
+    \draw[fill=blk1!10] (44,0) rectangle (92,\h)  node[midway, align=center]{JSON metadata: frame id,\\timestamp, shape, encoding};
+    \draw[fill=blk3!15] (92,0) rectangle (134,\h) node[midway]{JPEG payload};
+    \node[anchor=west] at (0,\h+3) {Camera frame on TCP 5000 (8-byte header, big-endian)};
+  \end{scope}
+\end{tikzpicture}
+\caption{Wire formats of the LiDAR and camera streams.}
+\label{fig:packets}
+\end{figure}
+
+\paragraph{Sending data as soon as it arrives} ArduPilot's old way of asking for data
+(\code{REQUEST_DATA_STREAM}) sends at most 10 times a second, so a new reading could
+wait up to \SI{100}{\milli\second} before being sent. Now the Pi asks for each of the
+five navigation messages (\code{ATTITUDE}, \code{LOCAL_POSITION_NED},
+\code{OPTICAL_FLOW}, \code{RAW_IMU}, \code{DISTANCE_SENSOR}) separately, 30 times a
+second, using \code{MAV_CMD_SET_MESSAGE_INTERVAL}. There was a catch. Every time
+ArduPilot gets an old-style request, it forgets the separate settings. So we have to
+send the separate requests again \emph{after} the old-style ones, or they are quietly
+cancelled. With this fixed, a packet goes out as soon as new navigation data arrives.
+The only wait is \SI{3}{\milli\second}, so that a burst of messages from the autopilot
+fits into one packet. If a packet would come less than $0.8/f_{\max}$ after the last
+one (where $f_{\max}$ is the highest allowed rate), we skip it instead of holding it
+back (\cref{sec:val-link} explains why). When nothing is happening, a small ``I'm
+alive'' packet goes out every \SI{200}{\milli\second}. \Cref{fig:flow-telemetry} shows
+the whole loop.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=4.5mm]
+  \node[term] (s) {start};
+  \node[proc, below=of s] (w) {wait for nav-message event\\(timeout = keep-alive \SI{200}{\milli\second})};
+  \node[proc, below=of w] (c) {coalesce \SI{3}{\milli\second}};
+  \node[dec, below=of c] (g) {$\Delta t \ge 0.8/f_{\max}$?};
+  \node[proc, below=of g] (p) {snapshot $\rightarrow$ drop stale ($>$\SI{1}{\second}) msgs\\$\rightarrow$ pack $\le$\SI{1400}{B} (rotate slow keys)};
+  \node[proc, below=of p] (tx) {\code{sendto()} UDP 14551, DSCP CS6};
+  \draw[arr] (s) -- (w);
+  \draw[arr] (w) -- (c);
+  \draw[arr] (c) -- (g);
+  \draw[arr] (g) -- node[lbl,right]{yes} (p);
+  \draw[arr] (p) -- (tx);
+  \draw[arr] (g.east) -- node[lbl,above]{no: skip} ++(14mm,0) |- (w.east);
+  \draw[arr] (tx.west) -- ++(-10mm,0) |- (w.west);
+\end{tikzpicture}
+\caption{Event-driven telemetry loop on the companion (\code{telemetry_streamer.py}).}
+\label{fig:flow-telemetry}
+\end{figure}
+
+\paragraph{Wi-Fi priority and power saving} We mark the flight data, LiDAR and command
+packets with the priority tag DSCP CS6, and the video with AF41. Following RFC~8325
+\cite{rfc8325}, Wi-Fi then treats them like voice calls and video calls
+\cite{ieee80211e}. This means a small control message does not have to wait behind a
+big video frame. We also turn off power saving on both ends. When power saving is on,
+the Wi-Fi radio naps between check-ins, and anything sent to it during the nap
+(including commands) waits for \SIrange{10}{200}{\milli\second}.
+
+\paragraph{Video without waiting lines} When steering a drone, an old image is worse
+than no image. So one part of the camera program keeps emptying the camera's buffer,
+and the driver can hold only one frame. On the network side we turn off Nagle's
+algorithm \cite{rfc896}, which normally waits to group small pieces of data together,
+and we use \code{TCP_NOTSENT_LOWAT} so that unsent data does not pile up. If a new
+frame is ready while the previous one is still being sent, the new frame is
+\emph{thrown away}, not put in a queue. With \code{--camera-passthrough} the Pi does
+not even open the image. It just sends the camera's MJPEG data on as it is.
+
+\paragraph{Keeping clocks in step and measuring delay} To know how late the data is,
+we need to know when it was recorded. So every message carries $t_s$, the time on the
+sender's clock when the data was recorded. The receiver uses it to work out the raw
+one-way delay. It also works out the \emph{extra} delay compared to the best case in
+the last \SI{10}{\second} (the window $W$):
+\begin{equation}
+  \ell_\text{raw}(k) = t_r(k) - t_s(k) - \delta_0, \qquad
+  \ell_\text{excess}(k) = \ell_\text{raw}(k) - \min_{j\in W}\ell_\text{raw}(j),
+  \label{eq:latency}
+\end{equation}
+Here $t_r$ is the time the message arrived, and $\delta_0$ is an optional fixed
+correction if the clocks are known to be off (setting \code{clock_offset_s}, zero
+unless set). The raw delay only makes sense if both clocks agree. That is why
+\code{start_streams.py} makes the Pi follow the laptop's clock using \code{chrony}
+\cite{mills1991ntp} and corrects the clock at start-up. The extra delay avoids this
+problem completely. Taking away the smallest value in the window removes any fixed
+clock difference and the normal travel time, and what is left is waiting in queues
+and Wi-Fi hiccups. Since it does not need the clocks to agree, we use the extra delay
+for our health warnings (warning at \SI{150}{\milli\second}, error at
+\SI{400}{\milli\second}). One LiDAR scan takes a whole turn of the scanner, so we
+give it the time of the \emph{middle} of the turn,
+$t_s=\tfrac12(t_\text{start}+t_\text{end})$.
+
+\paragraph{Splitting the scans correctly} The G2 scanner has a strange habit. With
+firmware v3.5 it sends its ``new scan starts here'' signal only once every 3--4 turns.
+At 6.4 turns per second, we saw it only about twice a second. Since we were cutting
+scans at that signal, several turns were being joined into one scan, arriving only
+2 times a second and already about \SI{200}{\milli\second} old. Now our program
+ignores that signal. It starts a new turn whenever the angle jumps back to the
+beginning, that is, when $\theta_\text{start} + 180^\circ <
+\theta_\text{start,prev}$.
+
+\subsection{Working out position without GPS}
+\label{sec:design-odom}
+
+\paragraph{Choosing the source} The \code{mavlink_to_ros2_bridge} program turns the
+flight data into a position estimate (\topic{/odom}) and the link between the
+\code{odom} and \code{base_link} frames. If the autopilot's filter is sending a
+position (\code{LOCAL_POSITION_NED}), the bridge simply passes it on. If not, the
+bridge works out the position itself from the optical flow. Any navigation message
+older than \SI{1}{\second} counts as missing. Without this rule, a sensor that had
+silently stopped working could leave an old position stuck in the map.
+
+\paragraph{Changing directions} To go from the NED position $(n,e,d)$ and ArduPilot's
+angles $(\phi,\theta,\psi)$ (roll, pitch and heading, with heading measured clockwise
+from north) to the ROS way, we use
+\begin{equation}
+  (x,y,z)_\text{ENU} = (e,\,n,\,-d), \qquad
+  (\phi,\theta,\psi)_\text{ROS} = \left(\phi,\,-\theta,\,\operatorname{wrap}\!\left(\tfrac{\pi}{2}-\psi\right)\right).
+  \label{eq:ned-enu}
+\end{equation}
+
+\paragraph{Speed from optical flow} The MAVLink rules say that
+\code{OPTICAL_FLOW.flow_comp_m_x/y} should hold the speed in metres per second.
+ArduPilot does not follow this. It puts in how fast the ground seems to turn,
+$\omega_x,\omega_y$ (in \si{\radian\per\second}), already corrected for the drone's
+own rotation, and each one is a turn \emph{around} its own axis. Once we found this
+out, we changed the Pi to use the same formula as ArduPilot's own filter. The speed of
+the drone at height $h$ is then
+\begin{equation}
+  v_{x}^{\text{FRD}} = -\,\omega_y\,h, \qquad v_{y}^{\text{FRD}} = \omega_x\,h,
+  \label{eq:flow-ap}
+\end{equation}
+where $h$ is the height above the ground from the flow message. Indoors, when the
+filter has no starting point set, this height reads zero, so we use the height sensor
+instead. The \code{OPTICAL_FLOW_RAD} message needs one extra step. The drone's own
+rotation, measured by the gyroscope, has to be taken away first, giving
+$v_x = (\Theta_y - \Gamma_y)h/\Delta t$ and $v_y = -(\Theta_x - \Gamma_x)h/\Delta t$.
+Readings with a quality below 20 out of 255 are thrown away. Changing from FRD to FLU
+flips the sign of $v_y$. Lastly, the bridge turns the drone's speed into world
+directions using the heading $\psi_r$ and adds it up over time:
+\begin{equation}
+  \begin{bmatrix} x \\ y \end{bmatrix}_{k+1} =
+  \begin{bmatrix} x \\ y \end{bmatrix}_{k} +
+  \begin{bmatrix} \cos\psi_r & -\sin\psi_r \\ \sin\psi_r & \cos\psi_r \end{bmatrix}
+  \begin{bmatrix} v_x \\ -v_y \end{bmatrix}^{\!\text{FRD}} \Delta t_k ,
+  \qquad 0 < \Delta t_k < \SI{1}{\second}.
+  \label{eq:flow-integrate}
+\end{equation}
+
+\paragraph{Standing-still check (ZUPT)} Even if the drone is not moving at all, its
+position will slowly wander if we keep adding up noisy flow readings. We borrowed a
+fix from step-counting systems for people walking
+\cite{foxlin2005pedestrian,skog2010zupt}. The bridge looks at the last
+\SI{1}{\second} of data $W$ (at least five readings covering at least
+\SI{0.6}{\second}) and decides the drone is still if
+\begin{equation}
+  \sigma_W\!\left(\lVert\mathbf{f}\rVert\right) < \SI{15}{\milli\gacc}
+  \quad\text{and}\quad
+  \overline{\lVert\bm{\omega}\rVert}_W < \SI{4}{\degree\per\second},
+  \label{eq:zupt}
+\end{equation}
+where $\mathbf{f}$ is the measured acceleration and $\bm{\omega}$ is the turning
+speed. In words: the acceleration hardly changes and the drone is hardly turning. When
+this is true, the bridge sets the speed to zero and stops the position from moving. It
+does the same if the flight data is more than \SI{0.5}{\second} old, because that
+nearly always means the Wi-Fi has dropped. We chose these limits by looking at a log
+from the bench, where the drone at rest showed $\sigma\approx\SI{3}{\milli\gacc}$ and
+about \SI{1}{\degree\per\second}. Shaking during a hover is much bigger than both, so
+the check should not switch on while flying. \Cref{sec:val-zupt} tests this.
+
+\paragraph{Where the height comes from} With \code{z_source} set to \code{auto}, the
+bridge takes the height from the first of these that is available: a separate height
+sensor; the flow module's height, if its quality is good enough; the autopilot
+filter's height $-d$; and, as a last choice, the height from air pressure, measured
+from the first reading after start-up. Pressure is turned into height with the
+standard formula for the atmosphere \cite{icao1993atmosphere}:
+\begin{equation}
+  h_\text{baro} = 44\,330\left[1-\left(\frac{p}{1013.25\,\text{hPa}}\right)^{0.190295}\right]\ \text{m}.
+  \label{eq:baro}
+\end{equation}
+
+\subsection{Planning the path and controlling the speed}
+
+\paragraph{Obstacle maps (costmaps)} A costmap is a grid where each square says how
+dangerous it is to be there. Both of our costmaps move along with the drone, so we
+need no map made in advance. The small (local) one is $8\times8$\,m and updates 5
+times a second. The big (global) one is $20\times20$\,m and updates once a second.
+Each square is \SI{0.05}{\metre} wide. Obstacles are added and removed using the
+LiDAR scan (\topic{/scan}) between \SIrange{0.10}{8.0}{\metre}. We stopped at
+\SI{8}{\metre} because indoors the G2 is not reliable further than that. We treat the
+drone as a circle of radius \SI{0.25}{\metre}. Around obstacles, the danger fades
+away smoothly using Nav2's formula
+\begin{equation}
+  c(d) = 252\, e^{-\kappa\,(d - r_\text{robot})}, \qquad
+  r_\text{robot} < d \le r_\text{infl},
+  \label{eq:inflation}
+\end{equation}
+where $d$ is the distance from the obstacle, $\kappa=3.0$ and
+$r_\text{infl}=\SI{0.40}{\metre}$.
+
+\paragraph{Speed controller} To choose the speed at each moment we use DWB
+\cite{fox1997dwa}, 10 times a second, set up for a drone that can move in any
+direction. It tries out forward and sideways speeds on a 15$\times$15 grid up to
+$\pm\SI{0.5}{\metre\per\second}$, with acceleration limited to
+\SI{0.5}{\metre\per\second\squared}. It never turns the drone. A car-like robot has to
+turn before it can go somewhere, but a drone can just slide sideways, so turning is
+not needed. Each possible speed is judged by \code{Oscillation}, \code{BaseObstacle},
+\code{PathAlign}, \code{PathDist} and \code{GoalDist}, which check for wobbling,
+obstacles, staying on the path and getting closer to the goal. The drone counts as
+arrived when it is within \SI{0.20}{\metre} of the goal. The allowed heading error is
+\SI{3.15}{\radian}, which means we do not care which way it faces when it arrives.
+
+\paragraph{Behaviour tree for a flying robot} When Nav2 gets stuck, its normal
+recovery moves are to spin on the spot and to reverse. These were made for ground
+robots. On a drone they are useless at best and dangerous at worst. In simulation,
+``reverse'' drove our drone straight into the area behind it that its
+\SI{270}{\degree} LiDAR cannot see, and then into a wall. So we wrote our own plan,
+\code{navigate_drone.xml}, with a much simpler recovery \cite{colledanchise2018bt}:
+clear the obstacle maps, hover for \SI{3}{\second}, try again, and give up after six
+tries.
+
+\paragraph{Changing the speed command} Nav2 gives a speed relative to the drone's body
+(FLU), $(v_x,v_y,v_z,\dot\psi)$. The Pi turns it into a
+\code{SET_POSITION_TARGET_LOCAL_NED} command using the latest heading $\psi$ from the
+autopilot (measured clockwise from north):
+\begin{equation}
+  \begin{aligned}
+  v_N &= \cos\psi\,v_x + \sin\psi\,v_y, &\quad v_E &= \sin\psi\,v_x - \cos\psi\,v_y,\\
+  v_D &= -v_z, & \dot\psi_\text{NED} &= -\dot\psi ,
+  \end{aligned}
+  \label{eq:cmd}
+\end{equation}
+The \code{type_mask} is 1479 (\texttt{0b010111000111}). This tells the autopilot to
+use only the speed and turning rate, and to ignore position, acceleration and fixed
+heading. Until the first heading has arrived, the Pi sends nothing at all.
+
+\subsection{Safety in layers}
+\label{sec:design-safety}
+
+We did not want the drone's safety to depend on any single program being correct, so
+we stacked several separate checks on top of each other (\cref{fig:safety}). One
+mistake in the code should not be enough to make the drone do something dangerous.
+\begin{enumerate}[leftmargin=*,itemsep=1pt]
+  \item \textbf{The pilot is in charge.} The pilot arms the drone and takes off with
+    the remote control. The laptop is never allowed to arm it (\code{auto_arm=false}).
+    The Pi passes on speed commands \emph{only} if the drone is armed and in
+    \code{GUIDED} mode. As soon as the pilot flips the mode switch to anything else,
+    the pilot has control again.
+  \item \textbf{Speed limit.} The laptop limits sideways speed to
+    $\lVert(v_x,v_y)\rVert\le\SI{0.5}{\metre\per\second}$. It shrinks the whole speed
+    arrow to do this, so the drone still goes in the right direction, just slower.
+    DWB has the same limit.
+  \item \textbf{Is anyone still talking?} If no new command (\topic{/cmd_vel}) comes
+    for more than \SI{0.5}{\second}, the laptop sends a stop. The Pi also throws away
+    any command older than \SI{1}{\second}. While the link is down, the position
+    program keeps sending \code{/odom} 10 times a second, so the rest of the system
+    keeps working and the position just stays where it was.
+  \item \textbf{Shaking guard} (\code{vibration_motor_halt.py}, for bench tests,
+    optional). If the shaking goes above \SI{35}{\metre\per\second\squared}, the guard
+    takes over the remote control channels, sets \SI{40}{\percent} throttle (PWM
+    \SI{1400}{\micro\second}) and keeps the drone level, ignores the sticks, and offers
+    an emergency switch-off.
+  \item \textbf{Autopilot safety features.} The actions set up in ArduPilot for losing
+    the remote control or running low on battery work no matter what the Pi is doing,
+    even if it is not running at all.
+\end{enumerate}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[node distance=4mm]
+  \node[term] (in) {\topic{/cmd_vel} from Nav2};
+  \node[proc, below=of in] (clamp) {ground: clamp $\lVert v_{xy}\rVert \le \SI{0.5}{\metre\per\second}$};
+  \node[dec, below=of clamp] (fresh) {age $< \SI{0.5}{\second}$?};
+  \node[proc, right=14mm of fresh] (stop) {send zero velocity};
+  \node[proc, below=of fresh] (udp) {UDP 14553 $\rightarrow$ Pi listener};
+  \node[dec, below=of udp] (armed) {armed $\wedge$ \code{GUIDED}?};
+  \node[proc, right=14mm of armed] (drop) {do not forward\\(pilot in control)};
+  \node[dec, below=of armed] (age) {cmd age $<\SI{1}{\second}$\\$\wedge$ heading known?};
+  \node[proc, below=of age] (conv) {FLU$\rightarrow$NED (\cref{eq:cmd})};
+  \node[term, below=of conv] (out) {\code{SET_POSITION_TARGET_LOCAL_NED}};
+  \draw[arr] (in) -- (clamp);
+  \draw[arr] (clamp) -- (fresh);
+  \draw[arr] (fresh) -- node[lbl,right]{yes} (udp);
+  \draw[arr] (fresh) -- node[lbl,above]{no} (stop);
+  \draw[arr] (stop) |- (udp);
+  \draw[arr] (udp) -- (armed);
+  \draw[arr] (armed) -- node[lbl,right]{yes} (age);
+  \draw[arr] (armed) -- node[lbl,above]{no} (drop);
+  \draw[arr] (age) -- node[lbl,right]{yes} (conv);
+  \draw[arr] (age.east) -| node[lbl,pos=0.25,above]{no} (drop.south);
+  \draw[arr] (conv) -- (out);
+\end{tikzpicture}
+\caption{Safety gates on the command path from Nav2 to the autopilot. The Pi checks
+the gate again for every new command, and also on a \SI{20}{\hertz} keep-alive.}
+\label{fig:safety}
+\end{figure}
+
+\paragraph{Extra LiDAR safety in simulation only} The PX4 simulation bridge has one
+more layer. For every LiDAR point $i$ closer than
+$r_i\le r_\text{reach}=\SI{0.65}{\metre}$, in direction $\hat{\mathbf{u}}_i$, it
+removes the part of the speed that points towards that point:
+\begin{equation}
+  \mathbf{v} \leftarrow \mathbf{v} - \max\!\left(0,\ \mathbf{v}\cdot\hat{\mathbf{u}}_i\right)\hat{\mathbf{u}}_i ,
+\end{equation}
+This is done twice over. For anything closer than $r_\text{hard}=\SI{0.45}{\metre}$
+it also adds a small push away, $-\sum_i (1-r_i/r_\text{hard})\,\hat{\mathbf{u}}_i$,
+limited to \SI{0.15}{\metre\per\second}. This was not our first idea. Our first
+version just stopped the drone whenever it got close to anything, and it kept getting
+stuck next to door frames. Removing only the part of the speed that points at the
+obstacle lets the drone slide along a wall or back out of a doorway. The bridge also
+turns the drone to face the way it is going, because the simulated LiDAR cannot see
+the back \SI{90}{\degree}. While turning, the speed is multiplied by
+$\max(0.25,\cos e_\psi)$, where $e_\psi$ is how far off the heading is, or by 0.1 if
+it is more than \SI{90}{\degree} off.
+
+\subsection{Recognising objects in the video}
+\label{sec:design-perception}
+
+YOLOv8 \cite{redmon2016yolo,jocher2023yolov8} is fast. In a few milliseconds it tells
+us what objects are in the picture, how sure it is, and draws a box around each one.
+It also gives an outline (a mask) of each object, but these outlines are rough, with
+jagged edges. Segment Anything (SAM) \cite{kirillov2023sam,ravi2024sam2} is the
+opposite. If you point it at something, it draws a clean outline, but it does not know
+what the object is. So we use both. Our combined program gives the YOLO boxes to
+SAM~2.1 as hints (SAM only has to study the image once for all objects). It then
+replaces a YOLO outline with SAM's outline only if SAM's passes four checks
+(\cref{fig:seg-flow}):
+\begin{enumerate}[leftmargin=*,itemsep=1pt]
+  \item SAM's own confidence score is at least 0.5;
+  \item the outline is cut to the YOLO box made 10\% bigger, so it cannot spread into
+    the background;
+  \item the outline fills at least 5\% of the box, so tiny slivers are rejected;
+  \item if YOLO has an outline, the two outlines must overlap enough:
+    $\text{IoU}(M_\text{SAM}, M_\text{YOLO}) \ge 0.3$, where
+    $\text{IoU}(A,B)=|A\cap B|/|A\cup B|$ is the shared area divided by the total
+    area. This catches cases where SAM picks a different object, or only part of the
+    right one (a shirt instead of the whole person).
+\end{enumerate}
+Outlines are drawn from biggest to smallest, so a small object in front of a big one
+is not covered up. If two are the same size, the more confident one wins. YOLO runs on
+the graphics card in half precision (FP16). We had to keep the older SAM~1 models in
+full precision (FP32), because in half precision they gave empty outlines. By default
+SAM works on images \SI{768}{px} wide. On the drone's own video this took
+\SI{36}{\milli\second} to run and \SI{46}{\milli\second} from taking the picture to
+getting the result. At \SI{1024}{px} it took \SI{50}{\milli\second} and
+\SI{60}{\milli\second}, and the outlines looked almost the same.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=4mm and 6mm]
+  \node[term] (f) {frame (BGR)};
+  \node[proc, right=of f, minimum width=26mm] (y) {YOLOv8n-seg\\boxes, classes, masks};
+  \node[proc, right=of y, minimum width=26mm] (s) {SAM 2.1\\box prompts};
+  \node[dec, below=6mm of s] (g) {4 gates\\pass?};
+  \node[proc, left=10mm of g, minimum width=22mm] (ky) {keep YOLO\\mask \code{[Y]}};
+  \node[proc, right=8mm of g, minimum width=22mm] (ks) {use SAM\\mask \code{[S]}};
+  \node[proc, below=7mm of g, minimum width=40mm] (r) {rasterise large$\rightarrow$small:\\class \& instance masks};
+  \draw[arr] (f) -- (y);
+  \draw[arr] (y) -- (s);
+  \draw[arr] (s) -- (g);
+  \draw[arr] (g) -- node[lbl,above]{no} (ky);
+  \draw[arr] (g) -- node[lbl,above]{yes} (ks);
+  \draw[arr] (ky) |- (r);
+  \draw[arr] (ks) |- (r);
+\end{tikzpicture}
+\caption{Hybrid segmentation pipeline (\code{hybrid_segmenter.py}).}
+\label{fig:seg-flow}
+\end{figure}
+
+\subsection{3D mapping from a 2D LiDAR}
+
+A 2D LiDAR only sees one flat slice, but the drone moves up and down, so we stack the
+slices on top of each other. The \code{scan_to_3d} program takes each scan and places
+it using where the drone was at that moment,
+$\,^{o}\mathbf{T}_{l}(t)= {}^{o}\mathbf{T}_{b}(t)\,{}^{b}\mathbf{T}_{l}$, including
+height, tilt, heading and where the scanner is mounted. Slices from different heights
+then add up to a 3D picture. The points are put into \SI{5}{\centi\metre} cubes
+(voxels), and a cube only shows up after it has been hit twice. Scans taken while the
+drone is tilted more than \SI{30}{\degree} are ignored. The map is updated once a
+second and saved as a PLY file. How good it looks depends on how good the height
+estimate is and how far the flow-based position has drifted sideways.
+
+\subsection{Seeing what is going on: health numbers}
+
+When something goes wrong in a system like this, the hard part is finding where. The
+\code{metrics_monitor} program helps by sending out simple health numbers under
+\topic{/metrics/*}: how often data arrives, how uneven the timing is, delay, time to
+decode, data rate, nearest obstacle, age of position data, path length, command speed
+and CPU use. Each one is marked OK, WARN or FAIL, collected in \topic{/diagnostics}
+and shown on screen in RViz. One number, the \emph{scan agreement} $\alpha$, checks the
+whole chain of positions and timings at once. It is the fraction of LiDAR points
+inside the small obstacle map that land on a blocked square (value 100 in the
+\code{OccupancyGrid}) or on one of the eight squares around it:
+\begin{equation}
+  \alpha = \frac{\left|\{\,i : \max_{c\in\mathcal{N}_8(\text{cell}(\mathbf{p}_i))\cup\{\text{cell}(\mathbf{p}_i)\}} C(c) = 100\,\}\right|}{\left|\{\,i : \mathbf{p}_i \in \text{costmap}\}\right|}.
+  \label{eq:agreement}
+\end{equation}
+If $\alpha$ is close to 1, the obstacle map and the LiDAR agree. If it falls,
+something in between has gone wrong: the scanner position is set wrong, the position
+data is old, or scans are going missing.

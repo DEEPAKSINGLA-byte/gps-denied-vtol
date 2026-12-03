@@ -1,0 +1,131 @@
+%% ---------------------------------------------------------------------
+\section{Build instructions}
+\label{sec:build}
+
+\noindent\fcolorbox{red!60!black}{red!5}{\parbox{\dimexpr\textwidth-2\fboxsep-2\fboxrule}{\small
+\textbf{Safety.} Take off all the propellers before building or testing on the bench.
+The first time you connect the Raspberry Pi, keep the motors switched off. Before
+every self-flying test, check that the remote control can take over and that the
+safety features work. Charge and store LiPo batteries the way the maker says.}}
+
+\subsection{Putting the parts on the frame}
+\label{sec:build-mech}
+
+\begin{enumerate}[leftmargin=*,itemsep=2pt]
+  \item Mount the flight controller on anti-vibration pads at the centre of the drone,
+    with its arrow pointing forward, like any ArduPilot build. Make sure the drone
+    flies normally with the remote control \emph{before} adding the Raspberry Pi. We
+    did this first on our own drone.
+  \item Put the Raspberry Pi where you can reach its USB ports and where air can flow
+    over it. It needs a heatsink when it works for a long time.
+  \item Give the YDLIDAR G2 a clear view all around, level with the ground. Any arm or
+    leg in the way will show up as an obstacle that never goes away. The obstacle map
+    ignores anything closer than \SI{0.10}{\metre}, and the Pi ignores anything
+    closer than \SI{0.12}{\metre}. So any part of the frame sticking out further
+    than that must be kept out of the scanner's view or blocked out in software. Write
+    down where the scanner is mounted (\cref{sec:build-calib}).
+  \item Point the optical-flow and height module straight down at the floor, with
+    nothing in its view and away from the air pushed down by the propellers and the
+    legs. Turn it the way ArduPilot's \code{FLOW_ORIENT_YAW} setting expects.
+  \item Fit the camera facing forward and write down where it is.
+  \item Tie down the USB cables so they cannot pull loose. If a plug comes loose in
+    flight, that sensor stops working until it is plugged back in, and then the Pi
+    restarts its program.
+\end{enumerate}
+
+\subsection{Wiring}
+
+Wire the drone as shown in \cref{fig:wiring}. We suggest using USB between the
+autopilot and the Pi, because it is the easiest. The LiDAR adapter and the camera use
+the Pi's other USB ports. Power the Pi from its own \SI{5}{\volt} regulator that
+can give at least \SI{3}{\ampere}. Connect the flow and height module and the remote
+control receiver to the autopilot as ArduPilot's guide explains.
+
+\subsection{Setting up the Raspberry Pi}
+
+Only the \code{raspberry_pi/} folder needs to be copied to the Pi:
+\begin{lstlisting}[language=bash]
+# from the laptop: copy code (repeat after every change)
+rsync -av --exclude '*.pt' --exclude '__pycache__' \
+  ~/gps-denied-vtol/raspberry_pi/ <user>@<pi_ip>:~/raspberry_pi/
+
+# on the Pi
+cd ~/raspberry_pi
+sudo apt install -y python3-opencv python3-numpy
+pip install -r requirements.txt --break-system-packages
+sudo ./setup_pi.sh            # udev rules, dialout, chrony, iw, sudoers entries
+# log out and in once, then verify:
+ls -la /dev/pixhawk /dev/camera /dev/ttyUSB0
+python3 test_connection.py    # must end with [PASSED]
+\end{lstlisting}
+To use a different autopilot or camera, add its USB ID numbers to
+\code{99-pixhawk.rules} or \code{98-camera.rules}.
+
+\subsection{Setting up the laptop}
+
+The laptop needs Ubuntu 22.04, ROS~2 Humble and an NVIDIA graphics card.
+\begin{lstlisting}[language=bash]
+sudo apt install -y python3-colcon-common-extensions python3-rosdep
+sudo rosdep init; rosdep update
+git clone https://github.com/DEEPAKSINGLA-byte/gps-denied-vtol.git ~/gps-denied-vtol
+cd ~/gps-denied-vtol/ros2_ws && source /opt/ros/humble/setup.bash
+rosdep install --from-paths src --ignore-src -r -y
+colcon build --symlink-install
+pip install -U ultralytics                 # YOLO + SAM
+
+# disable Wi-Fi power saving and serve time to the Pi
+printf '[connection]\nwifi.powersave = 2\n' | \
+  sudo tee /etc/NetworkManager/conf.d/wifi-powersave-off.conf
+sudo systemctl restart NetworkManager
+sudo ~/gps-denied-vtol/scripts/setup_laptop_timeserver.sh
+\end{lstlisting}
+The trained model files (\code{yolov8n-seg.pt}, \code{sam2.1_t.pt}) are loaded from
+the main project folder instead of being downloaded when the program starts. We did
+this on purpose. When the laptop is on the drone's network it usually has no internet,
+so a program that tries to download its files at that point just fails. Connect the Pi
+and the laptop directly, for example using a \SI{5}{\giga\hertz} hotspot on the
+laptop. If you use a phone hotspot instead, every packet has to travel through the air
+twice.
+
+\subsection{Autopilot settings}
+
+\begin{table}[H]
+\centering\small
+\caption{ArduPilot parameters for indoor GPS-denied operation.}
+\label{tab:apparams}
+\begin{tabularx}{\textwidth}{l l L}
+\toprule
+\textbf{Parameter} & \textbf{Value} & \textbf{Reason} \\
+\midrule
+\code{FLTMODEx} & \code{GUIDED} (4) on one switch position & The laptop can steer only in GUIDED \\
+\code{EK3_SRC1_POSXY} & 0 (none) or 4 (optical flow) & No GNSS indoors \\
+\code{EK3_SRC1_POSZ} & 1 (baro) or 2 (rangefinder) & Height source \\
+\code{AHRS_GPS_USE} & 0 & Do not use GPS \\
+\code{ARMING_CHECK} & 1048558 & Skips GPS/compass checks that otherwise block arming (\code{PreArm: Need 3D Fix}) \\
+RC-loss, battery failsafes & per vehicle & Must land/hold without GNSS \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Measuring where the sensors are mounted}
+\label{sec:build-calib}
+
+The sensor positions in \code{navigation_real.launch.py} are only our own guesses:
+$(0,0,-0.15)$\,m for the LiDAR and $(0.10,0,0.05)$\,m for the camera, with no
+rotation. Measure your own:
+\begin{enumerate}[leftmargin=*,itemsep=1pt]
+  \item Using forward, left and up directions, measure the distance from the centre
+    of the flight controller to the centre of the LiDAR, and to the camera.
+  \item Measure how much the LiDAR is turned compared to the front of the drone. The
+    receiver program also has the settings \code{angle_offset_deg} and
+    \code{clockwise_input}.
+  \item Put the new numbers into the launch file, run \code{colcon build} and start
+    it again.
+  \item Check the result by carrying the drone slowly past some walls. The scan should
+    stay lined up with the obstacle map, and
+    \topic{/metrics/costmap/local/scan_agreement} should stay close to 1. A value much
+    lower than 1 means the scanner's angle is wrong or there is a timing problem.
+\end{enumerate}
+If the optical flow goes the wrong way, fix it on the autopilot
+(\code{FLOW_ORIENT_YAW}). If only the $x$ direction is backwards, you can also set
+the bridge setting \code{optical_flow_scale}$=-1$.
